@@ -223,6 +223,16 @@ pub const SPECS: &[Spec] = &[
         platforms: &[Platform::Mobile],
     },
     Spec {
+        key: "MOLE_SHARE_LIBRARY_BITMAPS",
+        label: "复用相同的场景位图",
+        help: "在地图和场景之间共享相同的只读贴图，减少重复解码和显存占用。如遇贴图异常可关闭。",
+        group: Group::Memory,
+        kind: Kind::Bool,
+        default: ON_OFF_DEFAULT_ON,
+        restart: true,
+        platforms: &[Platform::Mobile],
+    },
+    Spec {
         key: "MOLE_BITMAP_GC",
         label: "动态位图增量回收",
         help: "按动态位图分配量分摊回收工作，降低切换场景时的内存峰值。",
