@@ -87,6 +87,13 @@ impl SettingsUi {
     pub fn new(window: &Window) -> Self {
         let ctx = egui::Context::default();
         ctx.set_visuals(egui::Visuals::dark());
+        #[cfg(target_os = "ios")]
+        ctx.style_mut(|style| {
+            style.spacing.interact_size.y = 36.0;
+            for font in style.text_styles.values_mut() {
+                font.size = font.size.max(16.0);
+            }
+        });
         let state = egui_winit::State::new(
             ctx.clone(),
             egui::ViewportId::ROOT,
@@ -622,16 +629,27 @@ fn gear_rect(w: f64, h: f64, safe: (f64, f64, f64, f64)) -> egui::Rect {
 
 /// 中文字体:找到系统中文字体就放在默认字体前面(找不到时界面中文显示为方块)。
 fn install_cjk_font(ctx: &egui::Context) {
+    #[cfg(not(target_os = "ios"))]
     let Some((bytes, index)) = mole::cjk_font_data() else {
         tracing::warn!("设置界面:没找到系统中文字体");
         return;
     };
     let mut fonts = egui::FontDefinitions::default();
+    // iOS 的字体集合可能只有拉丁字形。内置设置页子集，避免再次扫描和复制系统字体库。
+    #[cfg(target_os = "ios")]
+    let data = settings_font();
+    #[cfg(not(target_os = "ios"))]
     let mut data = egui::FontData::from_owned(bytes);
-    data.index = index;
+    #[cfg(not(target_os = "ios"))]
+    {
+        data.index = index;
+    }
     fonts.font_data.insert("cjk".into(), Arc::new(data));
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         if let Some(list) = fonts.families.get_mut(&family) {
+            #[cfg(target_os = "ios")]
+            list.push("cjk".into());
+            #[cfg(not(target_os = "ios"))]
             list.insert(0, "cjk".into());
         }
     }
@@ -654,4 +672,32 @@ pub fn pad_prefs(values: &BTreeMap<String, String>) -> (bool, f64) {
 /// 启动时的虚拟手柄偏好(读设置文件生效后的环境变量)。
 pub fn boot_pad_prefs() -> (bool, f64) {
     pad_prefs(&BTreeMap::new())
+}
+
+#[cfg(any(test, target_os = "ios"))]
+fn settings_font() -> egui::FontData {
+    egui::FontData::from_static(include_bytes!("../assets/settings/settings-sc.ttf"))
+}
+
+#[cfg(test)]
+#[test]
+fn settings_font_covers_zh_labels() {
+    let ctx = egui::Context::default();
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("settings".into(), Arc::new(settings_font()));
+    fonts.families.insert(egui::FontFamily::Proportional, vec!["settings".into()]);
+    ctx.set_fonts(fonts);
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        ctx.fonts_mut(|f| {
+            for text in [
+                include_str!("settings_ui.rs"),
+                include_str!("../../crates/moleruffle-core/src/settings.rs"),
+                include_str!("../../crates/moleruffle-core/src/server.rs"),
+            ] {
+                for ch in text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)) {
+                    assert!(f.has_glyph(&egui::FontId::proportional(16.0), ch), "{ch}");
+                }
+            }
+        });
+    });
 }
