@@ -941,14 +941,14 @@ impl App {
         let cab = mb(ruffle_render::evict::EMPTY_LIVE_BYTES.load(Relaxed));
         let movies = ruffle_core::tag_utils::LIVE_MOVIES[0].load(Relaxed);
         let movie_mb = mb(ruffle_core::tag_utils::LIVE_MOVIES[1].load(Relaxed) as u64);
-        let (gc_objects, gc_bytes, libraries) = self
+        let (gc_objects, gc_bytes, libraries, pixels) = self
             .with_player(|p| {
                 let (count, bytes) = p.gc_stats();
-                (count, bytes, p.library_movie_count())
+                (count, bytes, p.library_movie_count(), p.tracked_bitmap_bytes())
             })
             .unwrap_or_default();
         tracing::info!(
-            "[内存分类] 足迹 {foot}MB = GPU {gpu} + 堆 {heap} + 其余 {rest} | GPU 内:库位图 {lib_bitmaps}({lib_count}张) 缓存位图 {cab} 网格 {mesh}({mesh_count}个) 离屏池闲置 {} 复用池 {} 烘焙 {} 脏矩形 {} | 堆内:GC {}MB({gc_objects}个对象) 影片 {movies}个/{movie_mb}MB 库 {libraries}个",
+            "[内存分类] 足迹 {foot}MB = GPU {gpu} + 堆 {heap} + 其余 {rest} | GPU 内:库位图 {lib_bitmaps}({lib_count}张) 缓存位图 {cab} 网格 {mesh}({mesh_count}个) 离屏池闲置 {} 复用池 {} 烘焙 {} 脏矩形 {} | 堆内:GC {}MB({gc_objects}个对象) 影片 {movies}个/{movie_mb}MB 库 {libraries}个 动态位图字节 {pixels:?}",
             mb(ev[0].load(Relaxed)),
             mb(ev[1].load(Relaxed)),
             mb(ev[2].load(Relaxed)),

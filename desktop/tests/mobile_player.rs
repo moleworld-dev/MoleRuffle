@@ -35,6 +35,7 @@ fn play(name: &str, frames: usize) -> Vec<String> {
     let events = Events::default();
     let player = PlayerBuilder::new()
         .with_scene_library_gc(true)
+        .with_bitmap_gc(std::env::var("MOLE_BITMAP_GC").as_deref() != Ok("0"))
         .with_loader_unload_events(std::env::var("MOLE_LOADER_UNLOAD").as_deref() != Ok("0"))
         .with_movie(root)
         .with_autoplay(true)
@@ -42,12 +43,14 @@ fn play(name: &str, frames: usize) -> Vec<String> {
         .with_log(events.clone())
         .build();
     let mut times = Vec::new();
+    let mut peak = 0;
     for _ in 0..frames {
         let mut p = player.lock().unwrap();
         if p.preload(&mut ExecutionLimit::none()) {
             let now = std::time::Instant::now();
             p.run_frame();
             times.push(now.elapsed().as_micros());
+            peak = peak.max(p.tracked_bitmap_bytes().unwrap_or(0));
         }
         drop(p);
         executor.run();
@@ -60,6 +63,19 @@ fn play(name: &str, frames: usize) -> Vec<String> {
         times[times.len() * 95 / 100],
         times.last().unwrap()
     );
+    if name == "PixelChurn.swf" {
+        let mut p = player.lock().unwrap();
+        if let Some(live) = p.tracked_bitmap_bytes() {
+            eprintln!(
+                "帧末峰值 {peak} 字节，结束时 {live} 字节，堆 {:?}",
+                p.gc_stats()
+            );
+            // 在自然帧循环中检验上限，最后才允许强制回收验证记账归零。
+            assert!((2 * 1024 * 1024..=64 * 1024 * 1024).contains(&peak));
+            p.force_gc();
+            assert_eq!(p.tracked_bitmap_bytes(), Some(0));
+        }
+    }
     let result = events.0.lock().unwrap().clone();
     result
 }
