@@ -6,7 +6,7 @@ use ruffle_core::backend::{
     navigator::{NullExecutor, NullNavigatorBackend},
 };
 use ruffle_core::limits::ExecutionLimit;
-use ruffle_core::tag_utils::{LIVE_MOVIES, SwfMovie};
+use ruffle_core::tag_utils::{LIVE_MOVIES, SwfMovieData};
 use std::path::Path;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
@@ -28,11 +28,12 @@ fn unload_100_scenes() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene");
     let mut executor = NullExecutor::new();
     let navigator = NullNavigatorBackend::with_base_path(&dir, &executor).unwrap();
-    let root = SwfMovie::from_data(
+    let root = SwfMovieData::from_data(
         include_bytes!("scene/Cycle.swf"),
         url::Url::from_file_path(dir.join("Cycle.swf"))
             .unwrap()
             .to_string(),
+        None,
         None,
     )
     .unwrap();
@@ -82,7 +83,7 @@ fn unload_100_scenes() {
             if completed == 1 || completed % 10 == 0 {
                 eprintln!(
                     "卸载 {completed} 次，库 {libs}，影片 {movies}，影片字节 {bytes}，堆 {:?}",
-                    player.gc_stats()
+                    player.gc_object_count()
                 );
             }
             samples.push((libs, movies));

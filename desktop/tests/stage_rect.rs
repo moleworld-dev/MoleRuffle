@@ -1,11 +1,12 @@
-use ruffle_core::{PlayerBuilder, tag_utils::SwfMovie};
+use ruffle_core::{PlayerBuilder, tag_utils::SwfMovieData};
 use ruffle_render::backend::ViewportDimensions;
 
 #[test]
 fn native_controls_move_the_stage_and_its_hit_test_together() {
-    let movie = SwfMovie::from_data(
+    let movie = SwfMovieData::from_data(
         include_bytes!("scene/Cycle.swf"),
         "file:///Cycle.swf".to_owned(),
+        None,
         None,
     )
     .unwrap();

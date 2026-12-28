@@ -4,7 +4,7 @@ use ruffle_core::backend::{
     navigator::{NullExecutor, NullNavigatorBackend},
 };
 use ruffle_core::limits::ExecutionLimit;
-use ruffle_core::tag_utils::SwfMovie;
+use ruffle_core::tag_utils::SwfMovieData;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -26,9 +26,10 @@ fn play(name: &str, frames: usize) -> Vec<String> {
     let mut executor = NullExecutor::new();
     let navigator = NullNavigatorBackend::with_base_path(&dir, &executor).unwrap();
     let path = dir.join(name);
-    let root = SwfMovie::from_data(
+    let root = SwfMovieData::from_data(
         &std::fs::read(&path).unwrap(),
         url::Url::from_file_path(path).unwrap().to_string(),
+        None,
         None,
     )
     .unwrap();
@@ -77,7 +78,7 @@ fn play(name: &str, frames: usize) -> Vec<String> {
         if let Some(live) = p.tracked_bitmap_bytes() {
             eprintln!(
                 "帧末峰值 {peak} 字节，结束时 {live} 字节，堆 {:?}",
-                p.gc_stats()
+                p.gc_object_count()
             );
             // 在自然帧循环中检验上限，最后才允许强制回收验证记账归零。
             assert!((2 * 1024 * 1024..=64 * 1024 * 1024).contains(&peak));
