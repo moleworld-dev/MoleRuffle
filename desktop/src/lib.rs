@@ -892,10 +892,23 @@ impl App {
         let scale = w.scale_factor();
         let (w_px, h_px) = surface_dims(&w);
         let (sw, sh) = (w_px as f64 / scale, h_px as f64 / scale);
+        if !self.gamepad_touches.is_empty() {
+            let before = self.held_gamepad_keys();
+            self.gamepad_touches.values_mut().for_each(|t| *t = GamepadTouch::Swallow);
+            self.emit_gamepad_changes(&before);
+        }
         let safe = safe_insets(&w);
         if let Some(gp) = self.gamepad.as_mut() {
             let (force_overlay, opacity) = self.pad_prefs;
             let mode = gp.layout(sw, sh, scale, safe, force_overlay, opacity);
+            let rect = gp.stage;
+            if let Some(ui) = self.settings_ui.as_mut()
+                && ui.native_gear != rect.is_some()
+            {
+                ui.native_gear = rect.is_some();
+                self.settings_ui_dirty = true;
+            }
+            self.with_player(|p| p.set_stage_content_rect(rect));
             tracing::info!(
                 "叠层重排:{sw:.0}x{sh:.0}pt 安全区 左{:.0}右{:.0}下{:.0} → 手柄{mode:?}",
                 safe.left,
@@ -1068,6 +1081,10 @@ impl App {
         self.settings_ui_dirty = false;
         let safe = safe_insets(&window);
         ui.run(&window, render_scale(), safe);
+        #[cfg(target_os = "ios")]
+        if let Some(gp) = &self.gamepad {
+            gp.set_covered(ui.open);
+        }
         if !ui.open && active {
             // 刚关闭:再运行一帧(只剩齿轮)把面板擦掉。
             self.settings_ui_dirty = true;
@@ -1341,8 +1358,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         self.window = Some(window);
-        self.relayout_overlays();
         self.player = Some(player);
+        self.relayout_overlays();
         self.kbd = Some(kbd);
         self.last_tick = Instant::now();
         // Poll:让 about_to_wait 持续触发去 request_redraw,
@@ -1563,9 +1580,18 @@ impl ApplicationHandler<UserEvent> for App {
                         let before = self.held_gamepad_keys();
                         match phase {
                             TouchPhase::Started => match hit {
+                                Some(ios_gamepad::GamepadHit::Settings) => {
+                                    self.gamepad_touches.clear();
+                                    if let Some(ui) = &mut self.settings_ui {
+                                        ui.set_open(true);
+                                        self.settings_ui_dirty = true;
+                                    }
+                                }
                                 Some(ios_gamepad::GamepadHit::Toggle) => {
                                     if let Some(gp) = self.gamepad.as_mut() {
                                         gp.toggle();
+                                        self.gamepad_touches.values_mut().for_each(|t| *t = GamepadTouch::Swallow);
+                                        self.relayout_overlays();
                                     }
                                     self.gamepad_touches.insert(id, GamepadTouch::Swallow);
                                 }

@@ -17,7 +17,10 @@ use crate::pad_layout;
 fn to_cg(r: pad_layout::Rect) -> CGRect {
     CGRect {
         origin: CGPoint { x: r.x, y: r.y },
-        size: CGSize { width: r.w, height: r.h },
+        size: CGSize {
+            width: r.w,
+            height: r.h,
+        },
     }
 }
 
@@ -28,6 +31,7 @@ pub enum GamepadHit {
     /// 十字区(四个箭头的外接矩形,含斜角):方向由 `pad_layout::dpad_dirs` 按触点位置算。
     DPad,
     Toggle,
+    Settings,
 }
 
 /// 一个按钮的标签 + 其命中目标。
@@ -38,9 +42,13 @@ struct Btn {
 
 pub struct GamePad {
     /// 方向键 + 空格面板(整体显隐)。
+    phone: bool,
     panel: Retained<UIView>,
     /// 切换钮(常驻显示)。
     _toggle: Retained<UILabel>,
+    settings: Retained<UILabel>,
+    settings_rect: Option<pad_layout::Rect>,
+    pub stage: Option<[f64; 4]>,
     /// 面板内按钮(方向/空格)。
     pad_btns: Vec<Btn>,
     /// 切换钮命中矩形(物理像素)。
@@ -65,6 +73,12 @@ fn make_label(mtm: MainThreadMarker, text: &str, sz: f64, bg: &UIColor) -> Retai
         label.setUserInteractionEnabled(false);
     }
     label.setBackgroundColor(Some(bg));
+    // UILabel 的底色由底层 CALayer 绘制。
+    unsafe {
+        let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![&*label, layer];
+        let _: () = objc2::msg_send![layer, setCornerRadius: 12.0_f64];
+        let _: () = objc2::msg_send![layer, setMasksToBounds: true];
+    }
     label
 }
 
@@ -104,7 +118,15 @@ impl GamePad {
         let toggle = make_label(mtm, "⌨", 24.0, &tg_bg);
         unsafe { ui_view.addSubview(&toggle) };
 
+        let settings = make_label(mtm, "⚙", 28.0, &tg_bg);
+        settings.setHidden(true);
+        unsafe { ui_view.addSubview(&settings) };
         Some(Self {
+            phone: objc2_ui_kit::UIDevice::currentDevice(mtm).userInterfaceIdiom()
+                == objc2_ui_kit::UIUserInterfaceIdiom::Phone,
+            settings,
+            settings_rect: None,
+            stage: None,
             panel,
             _toggle: toggle.clone(),
             pad_btns,
@@ -129,7 +151,49 @@ impl GamePad {
         force_overlay: bool,
         opacity: f64,
     ) -> pad_layout::Mode {
-        let l = pad_layout::compute_with(screen_w, screen_h, safe, force_overlay);
+        let rail = (self.phone
+            && !force_overlay
+            && std::env::var("MOLE_RIGHT_RAIL").as_deref() != Ok("0"))
+        .then(|| pad_layout::phone(screen_w, screen_h, safe, self.visible))
+        .flatten();
+        let l = rail
+            .map(|r| r.pad)
+            .unwrap_or_else(|| pad_layout::compute_with(screen_w, screen_h, safe, force_overlay));
+        self.stage = rail.map(|r| {
+            let g = r.pad.game;
+            [
+                g.x / screen_w,
+                g.y / screen_h,
+                g.w / screen_w,
+                g.h / screen_h,
+            ]
+        });
+        self.settings.setHidden(rail.is_none());
+        self.settings_rect = rail.map(|r| {
+            self.settings.setFrame(to_cg(r.settings));
+            let b = r.settings;
+            pad_layout::Rect::new(b.x * scale, b.y * scale, b.w * scale, b.h * scale)
+        });
+        unsafe {
+            self._toggle
+                .setText(Some(&NSString::from_str(if self.visible {
+                    "收起"
+                } else {
+                    "手柄"
+                })));
+            self._toggle
+                .setFont(Some(&UIFont::boldSystemFontOfSize(16.0)));
+            for b in &self.pad_btns {
+                if matches!(b.hit, GamepadHit::Key(GamepadKey::Space)) {
+                    b.label
+                        .setFont(Some(&UIFont::boldSystemFontOfSize(if rail.is_some() {
+                            16.0
+                        } else {
+                            20.0
+                        })));
+                }
+            }
+        }
         // 不透明度只作用于方向键 / 空格面板;切换钮保持清晰,免得找不到。
         unsafe { self.panel.setAlpha(opacity.clamp(0.2, 1.0)) };
         self.pad_rects.clear();
@@ -142,10 +206,19 @@ impl GamePad {
                 _ => l.space,
             };
             btn.label.setFrame(to_cg(r));
-            self.pad_rects.push((btn.hit, r.x * scale, r.y * scale, r.right() * scale, r.bottom() * scale));
+            self.pad_rects.push((
+                btn.hit,
+                r.x * scale,
+                r.y * scale,
+                r.right() * scale,
+                r.bottom() * scale,
+            ));
         }
         let (x0, y0) = (l.left.x.min(l.up.x), l.up.y.min(l.left.y));
-        let (x1, y1) = (l.right.right().max(l.up.right()), l.down.bottom().max(l.left.bottom()));
+        let (x1, y1) = (
+            l.right.right().max(l.up.right()),
+            l.down.bottom().max(l.left.bottom()),
+        );
         self.dpad_area =
             pad_layout::Rect::new(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale);
         self._toggle.setFrame(to_cg(l.toggle));
@@ -163,6 +236,13 @@ impl GamePad {
         self.dpad_area
     }
 
+    pub fn set_covered(&self, covered: bool) {
+        self.panel.setHidden(covered || !self.visible);
+        self.settings
+            .setHidden(covered || self.settings_rect.is_none());
+        self._toggle.setHidden(covered);
+    }
+
     pub fn toggle(&mut self) {
         self.visible = !self.visible;
         self.panel.setHidden(!self.visible);
@@ -170,6 +250,12 @@ impl GamePad {
 
     /// 命中测试(物理像素)。切换钮恒可命中;方向/空格仅面板可见时命中。
     pub fn hit_test(&self, x: f64, y: f64) -> Option<GamepadHit> {
+        if self
+            .settings_rect
+            .is_some_and(|b| x >= b.x && x < b.right() && y >= b.y && y < b.bottom())
+        {
+            return Some(GamepadHit::Settings);
+        }
         let (tx0, ty0, tx1, ty1) = self.toggle_rect;
         if x >= tx0 && x <= tx1 && y >= ty0 && y <= ty1 {
             return Some(GamepadHit::Toggle);

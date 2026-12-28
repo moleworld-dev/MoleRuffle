@@ -50,7 +50,7 @@ anyhow.workspace = true
 objc2 = "0.5.2"
 objc2-foundation = { version = "0.2.2", features = ["NSString", "NSGeometry", "NSArray", "NSItemProvider"] }
 objc2-ui-kit = { version = "0.2.2", features = [
-    "UIScene", "UIWindowScene", "UIWindow",
+    "UIDevice", "UIScene", "UIWindowScene", "UIWindow",
     "UIView", "UILabel", "UIColor", "UIFont", "NSText",
     "UIControl", "UIResponder", "UIPasteboard",
     "UIPasteControl", "UIPasteConfiguration", "UIPasteConfigurationSupporting",

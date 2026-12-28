@@ -70,6 +70,7 @@ pub struct Insets {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    RightRail,
     /// 底部一条,方向键为倒 T(两行)。
     BottomBarT,
     /// 底部一条,方向键单排(一行)。
@@ -402,3 +403,99 @@ mod tests {
     }
 }
 
+
+/// 右侧常驻设置与手柄，移动和动作键只在手柄打开时出现。
+#[derive(Debug, Clone, Copy)]
+pub struct PhoneLayout {
+    pub pad: PadLayout,
+    pub settings: Rect,
+}
+
+pub fn phone(w: f64, h: f64, safe: Insets, visible: bool) -> Option<PhoneLayout> {
+    let aw = w - safe.left - safe.right;
+    let ah = h - safe.top - safe.bottom;
+    if w <= h || aw < 328.0 || ah < 224.0 {
+        return None;
+    }
+    let side = (ah * 0.115).clamp(MIN_BTN, 56.0);
+    let x = w - safe.right - side - 6.0;
+    let end = h - safe.bottom - 6.0;
+    let button = |y| Rect::new(x, y, side, side);
+    let settings = button(safe.top + 6.0);
+    let toggle = button(end - side);
+    let space = button(toggle.y - 10.0 - side);
+    let size = ((ah - (x - safe.left - 6.0) / STAGE_ASPECT - 18.0) * 0.5).clamp(MIN_BTN, MAX_BTN);
+    let y = end - 2.0 * size - GAP;
+    let first = safe.left + 8.0;
+    let step = size + GAP;
+    let row = |slot: f64| Rect::new(first + step * slot, y + step, size, size);
+    let content_h = if visible { y - safe.top - 6.0 } else { ah };
+    let content_w = x - safe.left - 6.0;
+    let gw = content_w.min(content_h * STAGE_ASPECT);
+    let gh = gw / STAGE_ASPECT;
+    let game = Rect::new(
+        safe.left + (content_w - gw) / 2.0,
+        safe.top + (content_h - gh) / 2.0,
+        gw,
+        gh,
+    );
+    Some(PhoneLayout {
+        settings,
+        pad: PadLayout {
+            mode: Mode::RightRail,
+            game,
+            toggle,
+            space,
+            left: row(0.0),
+            down: row(1.0),
+            right: row(2.0),
+            up: Rect::new(first + step, y, size, size),
+        },
+    })
+}
+
+#[cfg(test)]
+mod rail_tests {
+    use super::*;
+    #[test]
+    fn phone_landscape_keeps_game_and_controls_inside_safe_area() {
+        for (w, h, left, right, bottom) in [
+            (678., 466., 84., 0., 34.),
+            (678., 466., 0., 84., 34.),
+            (890., 626., 0., 0., 20.),
+            (956., 440., 62., 62., 21.),
+            (844., 390., 47., 47., 21.),
+            (568., 320., 0., 0., 0.),
+        ] {
+            let safe = Insets {
+                left,
+                right,
+                bottom,
+                top: 0.,
+            };
+            let l = phone(w, h, safe, true).unwrap();
+            let mut all = l.pad.buttons().to_vec();
+            all.push(l.settings);
+            for (i, k) in all.iter().enumerate() {
+                assert!(
+                    k.w >= 44.
+                        && k.h >= 44.
+                        && k.x >= left
+                        && k.y >= 0.
+                        && k.right() <= w - right + 0.01
+                        && k.bottom() <= h - bottom + 0.01,
+                    "{w} {k:?}"
+                );
+                assert!(!k.overlaps(&l.pad.game), "{w} {k:?} {:?}", l.pad.game);
+                assert!(!all[..i].iter().any(|m| k.overlaps(m)));
+            }
+            assert!(
+                l.pad.game.x >= left
+                    && l.pad.game.right() <= l.settings.x
+                    && l.pad.game.bottom() <= h - bottom
+            );
+            assert!((l.pad.game.w / l.pad.game.h - STAGE_ASPECT).abs() < 1e-8);
+            assert_eq!(l.pad.toggle.x, l.settings.x);
+        }
+    }
+}
