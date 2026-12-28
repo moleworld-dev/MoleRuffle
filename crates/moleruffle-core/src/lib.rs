@@ -212,6 +212,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_RIGHT_RAIL",
     "MOLE_BITMAP_GC",
     "MOLE_SCENE_GC",
+    "MOLE_SHARE_LIBRARY_BITMAPS",
     "MOLE_DIRTY_RECT",
     "MOLE_CAB_MEMO",
     "MOLE_BLEND_DEFER",
@@ -263,14 +264,20 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
         _ => server::selected().id == server::OFFICIAL.id,
     };
     let scene_gc = std::env::var("MOLE_SCENE_GC").as_deref() != Ok("0");
+    let share_bitmaps = match std::env::var("MOLE_SHARE_LIBRARY_BITMAPS").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => cfg!(any(target_os = "ios", target_os = "android")),
+    };
     let bitmap_gc = match std::env::var("MOLE_BITMAP_GC").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
         _ => cfg!(any(target_os = "ios", target_os = "android")),
     };
-    tracing::info!("独立场景库回收 {scene_gc}，动态位图增量回收 {bitmap_gc}");
+    tracing::info!("独立场景库回收 {scene_gc}，动态位图增量回收 {bitmap_gc}，共享库位图 {share_bitmaps}");
     builder
         .with_scene_library_gc(scene_gc)
+        .with_shared_library_bitmaps(share_bitmaps)
         .with_detached_loader_info(detached_info)
         .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
         .with_bitmap_gc(bitmap_gc)
