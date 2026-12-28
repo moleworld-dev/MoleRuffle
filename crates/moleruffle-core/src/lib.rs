@@ -205,6 +205,7 @@ fn load_flags_file(set_default: impl Fn(&str, &str)) {
 /// flags.txt 允许设置的开关(都是新功能的回退开关,取值 0/1)。
 const FLAG_KEYS: &[&str] = &[
     "MOLE_CJK_DEVICE_FONTS",
+    "MOLE_LOADER_UNLOAD",
     "MOLE_SCENE_GC",
     "MOLE_DIRTY_RECT",
     "MOLE_CAB_MEMO",
@@ -253,6 +254,7 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
     tracing::info!("独立场景库回收 {scene_gc}");
     builder
         .with_scene_library_gc(scene_gc)
+        .with_loader_unload_events(std::env::var("MOLE_LOADER_UNLOAD").as_deref() != Ok("0"))
         .with_autoplay(true)
         .with_letterbox(Letterbox::On)
         .with_quality(quality)
