@@ -495,16 +495,14 @@ impl App {
             use ruffle_render_wgpu::descriptors::Descriptors;
             use ruffle_render_wgpu::target::SwapChainTarget;
 
-            let instance =
-                create_wgpu_instance(wgpu::Backends::PRIMARY, wgpu::BackendOptions::default(), None);
-            let surface = unsafe {
-                instance
-                    .create_surface_unsafe(
-                        wgpu::SurfaceTargetUnsafe::from_window(window.as_ref())
-                            .expect("创建 wgpu surface target 失败"),
-                    )
-                    .expect("创建 wgpu surface 失败")
-            };
+            let instance = create_wgpu_instance(
+                wgpu::Backends::PRIMARY,
+                wgpu::BackendOptions::default(),
+                Some(Box::new(window.clone())),
+            );
+            let surface = instance
+                .create_surface(window.clone())
+                .expect("创建 wgpu surface 失败");
             let adapter = futures::executor::block_on(instance.request_adapter(
                 &wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::HighPerformance,
