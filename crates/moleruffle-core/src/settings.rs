@@ -222,6 +222,27 @@ pub const SPECS: &[Spec] = &[
         restart: true,
         platforms: &[Platform::Mobile],
     },
+    #[cfg(target_os = "ios")]
+    Spec {
+        key: "MOLE_IOS_HUD",
+        label: "显示性能数据",
+        help: "在画面左上角显示帧率、内存和温度。关闭后仍保留诊断日志。",
+        group: Group::Memory,
+        kind: Kind::Bool,
+        default: "0",
+        restart: true,
+        platforms: &[Platform::Mobile],
+    },
+    Spec {
+        key: "MOLE_IDLE_MESH_GC",
+        label: "回收闲置场景网格",
+        help: "分批释放长时间没用到的图形缓存，重新显示时按需生成。如果返回地图时卡顿，可关闭。",
+        group: Group::Memory,
+        kind: Kind::Bool,
+        default: ON_OFF_DEFAULT_ON,
+        restart: true,
+        platforms: &[Platform::Mobile],
+    },
     Spec {
         key: "MOLE_SHARE_LIBRARY_BITMAPS",
         label: "复用相同的场景位图",
