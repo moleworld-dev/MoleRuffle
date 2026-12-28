@@ -209,6 +209,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_LOADER_UNLOAD",
     "MOLE_BITMAP_ROWS",
     "MOLE_MOBILE_POOL",
+    "MOLE_RIGHT_RAIL",
     "MOLE_BITMAP_GC",
     "MOLE_SCENE_GC",
     "MOLE_DIRTY_RECT",

@@ -63,6 +63,7 @@ pub struct SettingsUi {
     fonts_loaded: bool,
     /// 齿轮按钮的区域(逻辑点)。
     gear: egui::Rect,
+    pub native_gear: bool,
     // UIKit 的布局通知不一定意味着尺寸变化。保留安全区以识别折叠和旋转。
     layout: Option<(winit::dpi::PhysicalSize<u32>, f64, crate::pad_layout::Insets)>,
     /// 正在按齿轮的触摸 / 鼠标(按下在齿轮上的这一次一直归浮层,直到抬起)。
@@ -112,6 +113,7 @@ impl SettingsUi {
             boot_server_id: server_id,
             fonts_loaded: false,
             gear: egui::Rect::NOTHING,
+            native_gear: false,
             layout: None,
             gear_capture: None,
             modifiers: ModifiersState::empty(),
@@ -275,7 +277,7 @@ impl SettingsUi {
         }
     }
 
-    fn set_open(&mut self, open: bool) {
+    pub(crate) fn set_open(&mut self, open: bool) {
         if open && !self.open {
             // 每次打开都从磁盘上的设置重新读,避免显示过期的值。
             let saved = settings::load();
@@ -305,7 +307,7 @@ impl SettingsUi {
         let size = window.inner_size();
         let (w, h) = (size.width as f64 / scale, size.height as f64 / scale);
         self.layout = Some((size, scale, safe));
-        self.gear = gear_rect(w, h, (safe.left, safe.top, safe.right, safe.bottom));
+        self.gear = if self.native_gear { egui::Rect::NOTHING } else { gear_rect(w, h, (safe.left, safe.top, safe.right, safe.bottom)) };
         let raw = self.state.take_egui_input(window);
         let mut output = self.ctx.clone().run_pass(raw, |ctx| self.ui(ctx));
         self.state
