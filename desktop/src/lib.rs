@@ -1304,7 +1304,7 @@ impl ApplicationHandler<UserEvent> for App {
         let (player, kbd, render_api) = self.build_player(window.clone());
         self.render_api = render_api;
         window.request_redraw();
-        // iOS:创建纯触摸复制/粘贴工具条(挂到 UIView,初始隐藏)+ 绿色调试 HUD(挂到 UIView,常显)
+        // iOS:创建纯触摸复制/粘贴工具条(挂到 UIView,初始隐藏)+ 可选调试面板
         #[cfg(target_os = "ios")]
         {
             self.textbar = ios_textbar::TextBar::new(&window);
@@ -1313,19 +1313,22 @@ impl ApplicationHandler<UserEvent> for App {
             } else {
                 tracing::warn!("iOS 文本工具条创建失败");
             }
-            self.hud = ios_debug_hud::DebugHud::new(&window);
-            tracing::info!(
-                "iOS 调试 HUD {}",
-                if self.hud.is_some() {
-                    "已创建"
-                } else {
-                    "创建失败"
+            // 性能采样和内存守卫独立运行。仅按需创建会遮挡游戏的诊断文字。
+            if std::env::var("MOLE_IOS_HUD").as_deref() == Ok("1") {
+                self.hud = ios_debug_hud::DebugHud::new(&window);
+                if self.hud.is_none() {
+                    tracing::warn!("iOS 调试面板创建失败");
                 }
-            );
+            }
             // Phase 2-A 实验:开启定期逐出,观测真实 footprint 是否随常驻回落。
             ruffle_render::evict::set_evict(IOS_EVICT_EXPERIMENT);
             // 屏幕虚拟手柄(方向键+空格+切换钮),初始隐藏面板、切换钮常驻。
             self.gamepad = ios_gamepad::GamePad::new(&window);
+            if std::env::var("MOLE_PAD_OPEN").as_deref() == Ok("1")
+                && let Some(pad) = &mut self.gamepad
+            {
+                pad.toggle();
+            }
             if self.gamepad.is_some() {
                 tracing::info!("iOS 虚拟手柄已创建");
             } else {
