@@ -89,7 +89,7 @@ mod imp {
 
 pub use imp::{available_mb, footprint_mb};
 
-/// 设备总物理内存(MB)。sysctl hw.memsize,macOS/iOS 通用、无需权限;其他平台返回 0。
+/// 设备总物理内存(MB)。苹果平台用 sysctl，安卓读取内核统计，无法获取时返回 0。
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 pub fn total_ram_mb() -> u64 {
     use std::os::raw::{c_char, c_int, c_void};
@@ -120,7 +120,80 @@ pub fn total_ram_mb() -> u64 {
     bytes / (1024 * 1024)
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+#[cfg(any(target_os = "android", test))]
+fn meminfo_mb(text: &str) -> Option<u64> {
+    let mut fields = text
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))?
+        .split_whitespace();
+    let kb = fields.next()?.parse::<u64>().ok()?;
+    (fields.next()? == "kB").then_some(kb / 1024)
+}
+
+#[cfg(target_os = "android")]
+pub fn total_ram_mb() -> u64 {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .as_deref()
+        .and_then(meminfo_mb)
+        .unwrap_or(0)
+}
+
+/// 空闲离屏池预算，不含正在使用的纹理。读取失败时采用保守值。
+/// 仅移动宿主在引擎读取环境变量后调用，保留显式预算及旧行为回退。
+pub fn apply_mobile_pool_budget() {
+    if std::env::var("MOLE_POOL_BUDGET_MB").is_ok() {
+        return;
+    }
+    let ram = total_ram_mb();
+    let budget = if std::env::var("MOLE_MOBILE_POOL").as_deref() == Ok("0") {
+        if cfg!(target_os = "android") { 0 } else { 288 }
+    } else {
+        mobile_budget_mb(ram)
+    };
+    ruffle_render::evict::set_offscreen_pool_budget_mb(budget);
+    tracing::info!("设备内存 {ram} MiB，空闲离屏池预算 {budget} MiB");
+}
+
+fn mobile_budget_mb(ram: u64) -> u64 {
+    match ram {
+        0..=4096 => 96,
+        4097..=6144 => 128,
+        _ => 288,
+    }
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    #[test]
+    fn 安卓内存单位和异常输入() {
+        assert_eq!(
+            meminfo_mb("MemTotal:    3932160 kB\nMemFree: 1 kB"),
+            Some(3840)
+        );
+        assert_eq!(meminfo_mb("MemFree: 10 kB"), None);
+        assert_eq!(meminfo_mb("MemTotal: 128 MB"), None);
+        assert_eq!(meminfo_mb("MemTotal: -1 kB"), None);
+    }
+
+    #[test]
+    fn 小内存与未知设备限制空闲纹理() {
+        for (ram, mb) in [
+            (0, 96),
+            (2048, 96),
+            (4096, 96),
+            (4097, 128),
+            (6144, 128),
+            (8192, 288),
+        ] {
+            assert_eq!(mobile_budget_mb(ram), mb);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
 pub fn total_ram_mb() -> u64 {
     0
 }

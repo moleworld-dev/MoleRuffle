@@ -1928,18 +1928,15 @@ impl ApplicationHandler<UserEvent> for App {
 /// 池按 (尺寸,usage,format,采样数) 精确建 key 且永不淘汰,滤镜/cacheAsBitmap 按对象包围盒开尺寸
 /// → 玩久了尺寸组合无界增长,实测可累积 ~1GB,而唯一回收点只有 set_viewport_dimensions。
 ///
-/// 取值:移动端 288MB(全屏离屏 ~9.7MB/张 @2294×1056,约容 30 张,足够一帧的滤镜/遮罩链复用),
-/// 桌面 512MB(窗口小、离屏更小,给宽松些)。`MOLE_POOL_BUDGET_MB` 可覆盖,设 0 退回不修剪。
+/// 移动端按设备内存分档，桌面默认 512 MiB。显式预算为 0 时不修剪。
 fn apply_pool_budget() {
-    if std::env::var("MOLE_POOL_BUDGET_MB").is_ok() {
-        return; // env 已在 init_from_env 里生效,尊重显式覆盖
-    }
     #[cfg(any(target_os = "ios", target_os = "android"))]
-    const BUDGET_MB: u64 = 288;
+    mole::mem::apply_mobile_pool_budget();
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    const BUDGET_MB: u64 = 512;
-    ruffle_render::evict::set_offscreen_pool_budget_mb(BUDGET_MB);
-    tracing::info!("离屏纹理池预算 {BUDGET_MB}MB(超出按最久未用逐出)");
+    if std::env::var("MOLE_POOL_BUDGET_MB").is_err() {
+        ruffle_render::evict::set_offscreen_pool_budget_mb(512);
+        tracing::info!("离屏纹理池预算 512 MiB");
+    }
 }
 
 /// 事件循环装配 + 运行主体(桌面 / iOS / 安卓三端共用)。
