@@ -17,6 +17,47 @@ for line in open(sys.argv[1], errors="replace"):
     m = re.search(r"\[perf\] FPS\s+(\d+) \| render 均\s*([\d.]+)/峰\s*([\d.]+)ms \| 每帧 通道\s*([\d.]+)\((.*?)\) 拷贝段\s*([\d.]+) 绘制\s*([\d.]+)(?: 快路径\s*[\d.]+%)? \| 脏矩形 (.*?) \| 烘焙 (.*?)(?: \||$)", line)
     if m:
         rows.append(m.groups())
+# 同一份日志按真实时间分段。只输出计数，不抄录含查询参数的请求地址。
+from collections import Counter, defaultdict
+from datetime import datetime
+memory = []
+domains = Counter()
+pattern = re.compile(
+    r"足迹 (\d+)MB = GPU (\d+) \+ 堆 (\d+) \+ 其余 (-?\d+).*?"
+    r"库位图 (\d+)\(\d+张\) 缓存位图 (\d+) 网格 (\d+)\((\d+)个\) "
+    r"离屏池闲置 (\d+) 复用池 (\d+) 烘焙 (\d+) 脏矩形 (\d+).*?"
+    r"GC (\d+)MB\((\d+)个对象\) 影片 (\d+)个/(\d+)MB 库 (\d+)个"
+)
+for line in open(sys.argv[1], errors="replace"):
+    if "[加载域]" in line:
+        label = line.rpartition("→")[2].strip()
+        domains[label if label in ("默认:调用方的新子域", "指定:调用方当前域(currentDomain)") else "其他"] += 1
+    if "[内存分类]" not in line:
+        continue
+    stamp = re.search(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", line)
+    match = pattern.search(line)
+    if stamp and match:
+        memory.append((datetime.fromisoformat(stamp[0]), tuple(map(int, match.groups()))))
+if domains:
+    print("影片加载次数（同一场景可能加载多部影片）")
+    for label, count in domains.items():
+        print(f"  {label} {count}")
+if memory:
+    names = "足迹 显存 堆 其余 库位图 缓存位图 网格 网格数 离屏池闲置 复用池 烘焙 脏矩形 回收堆 对象数 影片数 影片大小 库数".split()
+    start = memory[0][0]
+    minutes = (memory[-1][0] - start).total_seconds() / 60
+    print(f"内存分类共 {len(memory)} 次，跨度 {minutes:.1f} 分钟。除数量外单位均为 MB")
+    for name, values in zip(names, zip(*(row for _, row in memory))):
+        print(f"  {name}　首次 {values[0]}　末次 {values[-1]}　变化 {values[-1]-values[0]:+d}　峰值 {max(values)}")
+    groups = defaultdict(list)
+    for timestamp, row in memory:
+        groups[int((timestamp - start).total_seconds() // 300)].append(row)
+    print("每五分钟中位数（含加载及恢复过程，请对照同一场景复访时刻）")
+    for group, samples in sorted(groups.items()):
+        fields = "　".join(f"{names[i]} {st.median(row[i] for row in samples):g}" for i in (0, 1, 2, 5, 7, 13, 14, 16))
+        print(f"  {group*5} 至 {(group+1)*5} 分钟　{len(samples)} 次　{fields}")
+    if minutes < 30:
+        print("采样不足 30 分钟，不能用于长时间稳定性验收。")
 if not rows:
     sys.exit("日志里没有 [perf] 行")
 print(f"共 {len(rows)} 个统计窗口(约每 2 秒一个)")
