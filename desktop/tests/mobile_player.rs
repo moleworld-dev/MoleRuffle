@@ -102,12 +102,20 @@ fn pixel_churn() {
 
 #[test]
 fn row_copy() {
+    // 上游 0c6a734da 按 Flash Player 的 256 分母混合。用独立的整数运算
+    // 计算半透明蓝覆盖不透明红 40 次的结果，逐次向下取整。
+    let (mut red, mut blue) = (255_u32, 0_u32);
+    for _ in 0..40 {
+        red /= 2;
+        blue = 128 + blue / 2;
+    }
+    let last = format!("ff00ff00 ff{red:02x}00{blue:02x} ffffffff ffff0000");
     assert_eq!(
         play("RowCopy.swf", 82),
         [
             "ff00ff00 800000ff ffffffff ffff0000",
             "ff00ff00 ff7f0080 ffffffff ffff0000",
-            "ff00ff00 ff0000fe ffffffff ffff0000",
+            last.as_str(),
         ]
     );
 }
