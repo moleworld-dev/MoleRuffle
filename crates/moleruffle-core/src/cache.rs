@@ -397,36 +397,45 @@ fn is_version_gate(abs: &Url) -> bool {
     abs.path().eq_ignore_ascii_case("/version/zzz_config.txt")
 }
 
-/// 把 zlib 压缩的 SWF(`CWS`)解成未压缩的 `FWS`,供引擎直接解析。在后台线程调用。
-///
-/// 为什么:引擎拿到 CWS 会在主线程(winit 事件循环)上解压,切场景一次几十个资源 SWF,
-/// 解压全压在主线程上变成可感知的卡顿。缓存层反正要在后台读盘/写盘,顺手在那里解好,
-/// 主线程只做解析。FWS 头:签名 `FWS` + 版本 + 文件总长(含 8 字节头),正文即解压后的数据,
-/// 与引擎 `swf::decompress_swf` 对 CWS 解出的内容逐字节一致(见单测)。
-///
-/// 非 CWS(已是 FWS、LZMA 压缩的 ZWS、非 SWF)原样返回;解压出错也**原样返回压缩数据**,
-/// 交给引擎按原路径处理 —— 引擎对损坏流是"解多少用多少"的容错逻辑,这样行为与以前完全一致。
-pub fn cws_to_fws(bytes: Vec<u8>) -> Vec<u8> {
-    use std::io::Read;
-    if bytes.len() < 8 || &bytes[0..3] != b"CWS" || bytes[3] == 0 {
-        return bytes;
+/// 仅处理标准 CWS。部分游戏资源由脚本解码，不能按扩展名强制转换。
+/// 校验结束标记、校验和及展开长度。仅检查 read_to_end 的返回值会漏掉缺尾的流。
+fn expand_cws(bytes: &[u8]) -> Result<Option<Vec<u8>>, ()> {
+    use flate2::{Decompress, FlushDecompress, Status};
+    if !bytes.starts_with(b"CWS") || bytes.get(3) == Some(&0) {
+        return Ok(None);
     }
-    let declared = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
-    // 声明长度离谱(<8 或 >256MB)就不碰,交回引擎
+    let header = bytes.get(..8).ok_or(())?;
+    let declared = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
     if !(8..=256 << 20).contains(&declared) {
-        return bytes;
+        return Err(());
     }
-    let mut out = Vec::with_capacity(declared);
-    out.extend_from_slice(b"FWS");
-    out.push(bytes[3]);
-    out.extend_from_slice(&[0; 4]);
-    let mut dec = flate2::read::ZlibDecoder::new(&bytes[8..]);
-    if dec.read_to_end(&mut out).is_err() || out.len() > u32::MAX as usize {
-        return bytes;
+    // 不因损坏的长度字段一次性分配大块内存。多留一字节以识别超长输出。
+    let mut out = Vec::with_capacity((declared + 1).min(1024 * 1024));
+    out.extend_from_slice(header);
+    out[0] = b'F';
+    let mut decoder = Decompress::new(true);
+    loop {
+        if out.len() == out.capacity() {
+            out.reserve_exact((declared + 1 - out.len()).min(1024 * 1024));
+        }
+        let before = (decoder.total_in(), decoder.total_out());
+        let input = &bytes[8 + before.0 as usize..];
+        let status = decoder.decompress_vec(input, &mut out, FlushDecompress::None).map_err(|_| ())?;
+        if out.len() > declared {
+            return Err(());
+        }
+        if status == Status::StreamEnd {
+            return (out.len() == declared).then_some(Some(out)).ok_or(());
+        }
+        if before == (decoder.total_in(), decoder.total_out()) {
+            return Err(());
+        }
     }
-    let total = out.len() as u32;
-    out[4..8].copy_from_slice(&total.to_le_bytes());
-    out
+}
+
+/// 保留独立转换接口的容错语义。缓存路径必须处理校验错误，不能回写坏数据。
+pub fn cws_to_fws(bytes: Vec<u8>) -> Vec<u8> {
+    expand_cws(&bytes).ok().flatten().unwrap_or(bytes)
 }
 
 fn write_cache_atomic(path: &PathBuf, bytes: &[u8]) {
@@ -645,7 +654,18 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                         return None;
                     }
                     let disk_len = raw.len();
-                    Some((disk_len, if is_swf { cws_to_fws(raw) } else { raw }))
+                    let bytes = if is_swf {
+                        match expand_cws(&raw) {
+                            Ok(decoded) => decoded.unwrap_or(raw),
+                            Err(()) => {
+                                tracing::warn!("缓存压缩影片校验失败，改走网络");
+                                return None;
+                            }
+                        }
+                    } else {
+                        raw
+                    };
+                    Some((disk_len, bytes))
                 })
                 .await
                 .flatten();
@@ -677,6 +697,7 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                 Body {
                     final_url: String,
                     bytes: Vec<u8>,
+                    decoded: Option<Vec<u8>>,
                     encoding: Option<&'static Encoding>,
                     expected: Option<u64>,
                 },
@@ -728,9 +749,28 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                             Err(error) => return Err(ErrorResponse { url, error }),
                         }
                     }
+                    // 在选择获胜请求之前验证。坏响应既不能取消其它在途请求，也不能落盘。
+                    let (bytes, decoded) = if is_swf && bytes.starts_with(b"CWS") {
+                        workers::offload(move || {
+                            let decoded = expand_cws(&bytes).ok()?;
+                            Some((bytes, decoded))
+                        })
+                        .await
+                        .flatten()
+                        .ok_or_else(|| {
+                            tracing::warn!("网络压缩影片校验失败，按请求重试上限处理");
+                            ErrorResponse {
+                                url: url.clone(),
+                                error: Error::FetchError("压缩影片不完整或校验失败".into()),
+                            }
+                        })?
+                    } else {
+                        (bytes, None)
+                    };
                     Ok(Fetched::Body {
                         final_url,
                         bytes,
+                        decoded,
                         encoding,
                         expected,
                     })
@@ -866,6 +906,7 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                 Fetched::Body {
                     final_url,
                     bytes,
+                    decoded,
                     encoding,
                     expected,
                 } => {
@@ -894,11 +935,11 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                         resp.text_encoding = encoding;
                         return Ok(Box::new(resp) as Box<dyn SuccessResponse>);
                     };
-                    // 写盘(存原始压缩数据,不占用户存储)+ 解压都在后台线程。
+                    // 仅获胜请求写入压缩原文，直接复用此前校验得到的展开结果。
                     let prepared = workers::offload(move || {
                         write_cache_atomic(&path, &bytes);
                         let n = bytes.len();
-                        (n, if is_swf { cws_to_fws(bytes) } else { bytes })
+                        (n, decoded.unwrap_or(bytes))
                     })
                     .await;
                     let Some((n, bytes)) = prepared else {
@@ -1138,7 +1179,7 @@ mod tests {
         body
     }
 
-    fn make_cws(body: &[u8], version: u8) -> Vec<u8> {
+    pub(super) fn make_cws(body: &[u8], version: u8) -> Vec<u8> {
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         z.write_all(body).unwrap();
         let comp = z.finish().unwrap();
@@ -1205,6 +1246,20 @@ mod tests {
     }
 
     #[test]
+    fn 校验分块展开和伪造长度() {
+        let body = vec![11; 2 * 1024 * 1024 + 3];
+        let mut cws = make_cws(&body, 10);
+        let expanded = super::expand_cws(&cws).unwrap().unwrap();
+        assert_eq!(&expanded[8..], body);
+        for len in [7, 35, expanded.len() + 1, 300 << 20] {
+            cws[4..8].copy_from_slice(&(len as u32).to_le_bytes());
+            assert!(super::expand_cws(&cws).is_err());
+        }
+        assert!(super::expand_cws(b"CWS").is_err());
+        assert_eq!(super::expand_cws(b"CWS\0private"), Ok(None));
+    }
+
+    #[test]
     fn 损坏的压缩流原样交回引擎() {
         let mut cws = make_cws(&fake_swf_body(), 10);
         let n = cws.len();
@@ -1233,7 +1288,7 @@ mod tests {
                     continue;
                 }
                 let a = ruffle_core::swf::decompress_swf(&raw[..]).expect("引擎解真实 CWS");
-                let fws = cws_to_fws(raw);
+                let fws = super::expand_cws(&raw).expect("真实 CWS 校验失败").unwrap();
                 let b = ruffle_core::swf::decompress_swf(&fws[..]).expect("引擎解转换后的 FWS");
                 assert_eq!(a.data, b.data, "{:?}", f.path());
                 checked += 1;
@@ -1252,6 +1307,7 @@ mod hedge_tests {
     /// 一次尝试的剧本。
     #[derive(Clone)]
     enum Script {
+        Bytes(Vec<u8>),
         /// 等 `header` 后回 200,正文分 `chunks` 块、每块间隔 `gap`。
         Ok {
             header: Duration,
@@ -1288,6 +1344,8 @@ mod hedge_tests {
             let url = request.url().to_string();
             Box::pin(async move {
                 match script {
+                    Script::Bytes(bytes) => Ok(Box::new(CachedResponse::new(url, bytes))
+                        as Box<dyn SuccessResponse>),
                     Script::Ok {
                         header,
                         chunks,
@@ -1385,6 +1443,50 @@ mod hedge_tests {
         fn expected_length(&self) -> Result<Option<u64>, Error> {
             Ok(Some((self.chunks * 1024) as u64))
         }
+    }
+
+    #[test]
+    fn 同长度坏压缩流不能命中或写回缓存() {
+        let dir = std::env::temp_dir().join(format!("mole-cws-test-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let valid = super::tests::make_cws(&[42; 2000], 10);
+        let mut damaged = valid.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        let mut truncated = valid.clone();
+        truncated.pop();
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let nav = CachingNavigator::new(MockNav {
+            scripts: vec![Script::Bytes(damaged.clone()), Script::Bytes(truncated), Script::Bytes(valid.clone())],
+            calls: calls.clone(),
+            spawner: None,
+        }, dir.clone());
+        let url = format!("http://{}/resource/corrupt.swf?i0000000", server::selected().host);
+        let path = nav.cache_path(&url);
+        write_cache_atomic(&path, &damaged);
+        let result = futures::executor::block_on(async {
+            let mut outputs = Vec::new();
+            for _ in 0..2 {
+                let response = nav.fetch(Request::get(url.clone())).await.ok().unwrap();
+                outputs.push(response.body().await.unwrap());
+            }
+            outputs
+        });
+        let disk = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(calls.borrow().len(), 3);
+        assert_eq!(disk, valid);
+        for bytes in result {
+            assert_eq!(bytes, cws_to_fws(valid.clone()));
+        }
+    }
+
+    #[test]
+    fn 损坏影片重试有上限() {
+        let mut bytes = super::tests::make_cws(&[42; 2000], 10);
+        *bytes.last_mut().unwrap() ^= 1;
+        let (success, _, calls, _) = run(vec![Script::Bytes(bytes)], "resource/bad.swf");
+        assert!(!success);
+        assert_eq!(calls.len() as u32, RETRIES + 1);
     }
 
     /// 跑一次 fetch,返回 (是否成功, 正文长度, 下层被调用的相对时刻(秒), 总耗时(秒))。
