@@ -35,6 +35,7 @@ fn play(name: &str, frames: usize) -> Vec<String> {
     let events = Events::default();
     let player = PlayerBuilder::new()
         .with_scene_library_gc(true)
+        .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
         .with_bitmap_gc(std::env::var("MOLE_BITMAP_GC").as_deref() != Ok("0"))
         .with_loader_unload_events(std::env::var("MOLE_LOADER_UNLOAD").as_deref() != Ok("0"))
         .with_movie(root)
@@ -54,6 +55,13 @@ fn play(name: &str, frames: usize) -> Vec<String> {
         }
         drop(p);
         executor.run();
+    }
+    if name == "RowCopy.swf" {
+        for (label, values) in [("复制", &times[4..40]), ("混合", &times[44..80])] {
+            let mut sample = values.to_vec();
+            sample.sort_unstable();
+            eprintln!("{label} 中位 {} 微秒，P95 {} 微秒", sample[18], sample[34]);
+        }
     }
     times.sort_unstable();
     eprintln!(
@@ -88,4 +96,16 @@ fn return_map() {
 #[test]
 fn pixel_churn() {
     assert_eq!(play("PixelChurn.swf", 100), ["done"]);
+}
+
+#[test]
+fn row_copy() {
+    assert_eq!(
+        play("RowCopy.swf", 82),
+        [
+            "ff00ff00 800000ff ffffffff ffff0000",
+            "ff00ff00 ff7f0080 ffffffff ffff0000",
+            "ff00ff00 ff0000fe ffffffff ffff0000",
+        ]
+    );
 }

@@ -206,6 +206,7 @@ fn load_flags_file(set_default: impl Fn(&str, &str)) {
 const FLAG_KEYS: &[&str] = &[
     "MOLE_CJK_DEVICE_FONTS",
     "MOLE_LOADER_UNLOAD",
+    "MOLE_BITMAP_ROWS",
     "MOLE_BITMAP_GC",
     "MOLE_SCENE_GC",
     "MOLE_DIRTY_RECT",
@@ -260,6 +261,7 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
     tracing::info!("独立场景库回收 {scene_gc}，动态位图增量回收 {bitmap_gc}");
     builder
         .with_scene_library_gc(scene_gc)
+        .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
         .with_bitmap_gc(bitmap_gc)
         .with_loader_unload_events(std::env::var("MOLE_LOADER_UNLOAD").as_deref() != Ok("0"))
         .with_autoplay(true)
