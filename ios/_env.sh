@@ -5,7 +5,8 @@
 # 在 iOS 27 上启动就会被系统终止(装得上、一点就弹回桌面、没有崩溃日志)。门槛在 27 不在 26
 # (touchHLE 那边 2026-09-06 真机对照实测)。iPhone Duo 只跑 iOS 27,所以这也是它能启动的前提。
 # 另外 App Store Connect 拒收 SDK < 26 的包,并且外部测试不接受 Beta 版 Xcode 打出的包
-# ⇒ 唯一可行窗口是【正式版 Xcode、SDK 26.x】。
+# ⇒ 二进制声明的 SDK 必须落在 26.x。正式版 Xcode 升到 27 之后(2026-12 为 27.3),编译完由
+#    check_binary_sdk 用 vtool 把声明降到 26.5(必须在签名之前;摩尔庄园HD 真机验证过同样做法)。
 #
 # 可覆盖:DEVELOPER_DIR=... 指定别的 Xcode;MOLE_ALLOW_SDK27=1 放行 SDK 27(仅供 winit 适配 UIScene 之后)。
 
@@ -19,9 +20,7 @@ fi
 IOS_SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
 IOS_SDK_MAJOR=${IOS_SDK_VER%%.*}
 if [ "$IOS_SDK_MAJOR" -ge 27 ] && [ "${MOLE_ALLOW_SDK27:-0}" != "1" ]; then
-  echo "✗ 当前 Xcode 的 iOS SDK 是 $IOS_SDK_VER(≥27):编出的包在 iOS 27 上会启动即被终止。" >&2
-  echo "  请用正式版 Xcode 26.x:DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer" >&2
-  exit 1
+  echo "⚠ 当前 iOS SDK 是 $IOS_SDK_VER(≥27):编译后会把二进制的 SDK 声明降到 26.5。" >&2
 fi
 if [ "$IOS_SDK_MAJOR" -lt 26 ]; then
   echo "⚠ iOS SDK $IOS_SDK_VER < 26:可以侧载,但 App Store Connect 会拒收上传。" >&2
@@ -58,8 +57,10 @@ check_binary_sdk() {
     return 0
   fi
   if [ "${sdk%%.*}" -ge 27 ] && [ "${MOLE_ALLOW_SDK27:-0}" != "1" ]; then
-    echo "✗ $bin 声明的 SDK 是 $sdk(≥27),在 iOS 27 上会启动即被终止" >&2
-    exit 1
+    xcrun vtool -set-build-version 2 "$IPHONEOS_DEPLOYMENT_TARGET" 26.5 -replace -output "$bin.sdk26" "$bin" \
+      && mv "$bin.sdk26" "$bin" && chmod +x "$bin" || { echo "✗ 降低 SDK 声明失败:$bin" >&2; exit 1; }
+    sdk=$(xcrun vtool -show-build "$bin" 2>/dev/null | awk '/ sdk /{print $2; exit}')
+    if [ "${sdk%%.*}" != "26" ]; then echo "✗ SDK 声明仍是 $sdk" >&2; exit 1; fi
   fi
   echo "✓ 二进制 SDK 声明 $sdk($(basename "$bin"))"
 }
