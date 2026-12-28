@@ -30,6 +30,8 @@ pub mod cache;
 pub use cache::{CachingNavigator, PENDING_BIG_LOAD_TRIM, cache_dir};
 pub mod mem;
 pub mod overlay;
+mod root_retry;
+pub use root_retry::RootMovieRetry;
 pub mod server;
 pub mod settings;
 pub mod workers;
@@ -63,9 +65,9 @@ pub fn window_title() -> String {
 /// 实验开关:MOLE_QUALITY=low|medium|high|high8x8 运行时选画质/MSAA(测 MSAA 对高帧率 GPU 成本)。
 /// 未设=各端默认。采样数:low=1x medium=2x high=4x high8x8=8x(Metal 钳 4x)。
 pub fn default_stage_quality() -> StageQuality {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     let default_quality = StageQuality::Low;
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let default_quality = StageQuality::High8x8;
     match std::env::var("MOLE_QUALITY").as_deref() {
         Ok("low") => StageQuality::Low,
@@ -78,7 +80,7 @@ pub fn default_stage_quality() -> StageQuality {
 
 /// 进程级环境初始化:先读开关文件,再给各项开关设默认值(已经设了的不覆盖)。
 ///
-/// ★必须在进程里还只有一个线程时调用★(平台壳 `desktop_main` / `android_main` 的第一行):
+/// ★必须在进程里还只有一个线程时调用★(桌面和 iOS 壳 `desktop_main` 的第一行):
 /// `set_var` 与其它线程同时读环境变量(C 的 getenv)是未定义行为,而一进入事件循环,
 /// tokio 运行时、缓存清理线程、音频线程、Metal 线程都已经在跑。多次调用只有第一次生效。
 ///
@@ -89,11 +91,17 @@ pub fn default_stage_quality() -> StageQuality {
 /// 移动端设不了环境变量,这是现场关掉某项新功能(例如 `MOLE_DIRTY_RECT=0`、`MOLE_METAL_SINGLE_CB=0`)
 /// 的唯一办法。真正的环境变量优先于文件。
 pub fn init_process_env() {
+    init_process_env_with(set_default);
+}
+
+/// 安卓由系统启动虚拟机，不能假定整个进程只有 Rust 主线程。
+/// 壳层在启动游戏线程前传入系统的环境变量设置接口，禁止覆盖已有值。
+pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        load_flags_file();
+        load_flags_file(&set_default);
         // 游戏内设置界面保存的设置(settings.txt):作为环境变量默认值,开关文件与手动设的环境变量优先。
-        let applied = settings::apply_at_startup(set_default);
+        let applied = settings::apply_at_startup(&set_default);
         if !applied.is_empty() {
             FLAGS_APPLIED
                 .lock()
@@ -142,7 +150,7 @@ fn set_default(key: &str, value: &str) {
 }
 
 /// 读 `flags.txt`(见 `init_process_env`)。
-fn load_flags_file() {
+fn load_flags_file(set_default: impl Fn(&str, &str)) {
     // iOS:App 的"文稿"目录(Info.plist 开了文件共享,用户能在"文件"App 里放文件)。
     // 桌面:只读 <数据目录>/MoleRuffle/flags.txt —— 不读 ~/Documents(会弹隐私授权,也可能误读同名文件)。
     #[cfg(target_os = "ios")]
@@ -174,8 +182,7 @@ fn load_flags_file() {
                 continue;
             }
             if std::env::var_os(key).is_none() {
-                // SAFETY: 同 set_default。
-                unsafe { std::env::set_var(key, value) };
+                set_default(key, value);
                 applied.push(format!("{key}={value}"));
             }
         }

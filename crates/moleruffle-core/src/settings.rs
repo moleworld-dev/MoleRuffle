@@ -93,7 +93,11 @@ pub const SPECS: &[Spec] = &[
         help: "抗锯齿档位。越高越清晰,也越费电、越占显存。",
         group: Group::Display,
         kind: Kind::Choice(QUALITY_CHOICES),
-        default: if cfg!(target_os = "ios") { "low" } else { "high8x8" },
+        default: if cfg!(any(target_os = "ios", target_os = "android")) {
+            "low"
+        } else {
+            "high8x8"
+        },
         restart: false,
         platforms: &[],
     },
