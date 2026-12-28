@@ -131,6 +131,8 @@ pub struct TextBar {
 impl TextBar {
     pub fn new(window: &Window) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
+        // 系统粘贴按钮从 iOS 16 起才可用。旧系统保留键盘输入，避免启动时访问缺失的类。
+        objc2::runtime::AnyClass::get("UIPasteControl")?;
         let handle = window.window_handle().ok()?;
         let RawWindowHandle::UiKit(h) = handle.as_raw() else {
             return None;

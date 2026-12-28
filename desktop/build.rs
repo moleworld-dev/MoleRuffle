@@ -10,10 +10,5 @@ fn main() {
         //   (ld: -stack_size option can only be used when linking a main executable)。
         //   iOS 装机注入的正是 release/moleruffle 这个 bin,故 bins-only 完全够用。
         println!("cargo:rustc-link-arg-bins=-Wl,-stack_size,0x4000000");
-
-        // 注:iOS 27 上"装上一点就闪退"的真根因不在链接/dead_strip,而是 iOS 27 强制 UIScene
-        // 生命周期、winit 0.30 未适配 —— 凡链接 SDK ≥ 27 的二进制启动即被系统终止。
-        // 解法是用正式版 Xcode(SDK 26.x)构建,见 ios/build-device.sh、ios/make-testflight.sh。
-        // (曾误判为 -dead_strip 剥掉了 winit 的 delegate 类,那个类在 winit 0.30 里并不存在。)
     }
 }

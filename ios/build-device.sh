@@ -4,7 +4,7 @@
 #   设备 UDID 用 `xcrun devicectl list devices` 查(physical / available 那台)。
 set -e
 cd "$(dirname "$0")/.."
-# 正式版 Xcode(SDK 26.x)+ SDKROOT + Java,见 ios/_env.sh 头注释(iOS 27 启动即被终止的根因)。
+# 选择正式版 Xcode、SDK 和 Java，并校验二进制保留真实 SDK 声明。
 source ios/_env.sh
 
 DEV="${1:?用法: ios/build-device.sh <设备UDID>}"

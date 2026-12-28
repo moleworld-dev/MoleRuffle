@@ -4,7 +4,7 @@
 # 注入预编译 Rust release 二进制(同 build-device.sh),archive→exportArchive 产出 IPA。
 set -e
 cd "$(dirname "$0")/.."
-# 正式版 Xcode(SDK 26.x)+ SDKROOT + Java,见 ios/_env.sh 头注释(iOS 27 启动即被终止的根因)。
+# 选择正式版 Xcode、SDK 和 Java，并校验二进制保留真实 SDK 声明。
 source ios/_env.sh
 
 KEY="$HOME/.appstoreconnect/private_keys/AuthKey_6N5DAM7RXC.p8"

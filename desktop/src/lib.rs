@@ -45,6 +45,8 @@ mod ios_debug_hud;
 /// iOS 屏幕虚拟手柄(方向键+空格+切换钮,原生叠层 + 坐标命中注入按键)。
 #[cfg(target_os = "ios")]
 mod ios_gamepad;
+#[cfg(target_os = "ios")]
+mod ios_scene;
 /// iOS 纯触摸复制/粘贴工具条(原生 UIView 叠层)。
 #[cfg(target_os = "ios")]
 mod ios_textbar;
@@ -60,6 +62,8 @@ mod window_state;
 /// winit 自定义事件:把 Ruffle 的异步任务调度回事件循环线程执行。
 enum UserEvent {
     TaskPoll(async_task::Runnable),
+    #[cfg(target_os = "ios")]
+    SceneChanged,
 }
 
 /// Ruffle 的 `FutureSpawner`:把异步任务(网络 fetch、socket 等)
@@ -105,6 +109,8 @@ struct App {
     pad_prefs: (bool, f64),
     /// 刚从后台回来(suspended 之后):下一次 tick 只推进一帧(见 `clamp_tick_dt`)。
     resume_pending: bool,
+    #[cfg(target_os = "ios")]
+    scene_active: bool,
     /// 时间差钳制的累计统计:(被钳次数, 被丢弃的总毫秒),限频打日志用。
     dt_clamped: (u32, f64),
     last_dt_clamp_log: Instant,
@@ -373,6 +379,8 @@ impl App {
             #[cfg(target_os = "android")]
             pad_prefs: (false, 1.0),
             resume_pending: false,
+            #[cfg(target_os = "ios")]
+            scene_active: false,
             dt_clamped: (0, 0.0),
             last_dt_clamp_log: Instant::now(),
             keys_held: std::collections::HashSet::new(),
@@ -1247,6 +1255,19 @@ impl App {
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        // UIKit 和 winit 可能分别通知前台切换。只接受已激活的窗口场景，每次只恢复一次。
+        #[cfg(target_os = "ios")]
+        {
+            if !ios_scene::active() || self.scene_active {
+                return;
+            }
+            self.scene_active = true;
+            if let Some(window) = &self.window {
+                ios_scene::attach(window).expect("恢复 iOS 窗口失败");
+                window.request_redraw();
+                el.set_control_flow(ControlFlow::Poll);
+            }
+        }
         if self.window.is_some() {
             return;
         }
@@ -1273,6 +1294,8 @@ impl ApplicationHandler<UserEvent> for App {
                 .with_prefers_home_indicator_hidden(true)
         };
         let window = Arc::new(el.create_window(attrs).expect("创建窗口失败"));
+        #[cfg(target_os = "ios")]
+        ios_scene::attach(&window).expect("绑定 iOS 窗口失败");
         // 软键盘/IME 不在这里无条件开启;改由文本框聚焦时(MoleUiBackend 标志)按需 set_ime_allowed,
         // 这样 iOS 不会一进来就弹软键盘,桌面 CJK 输入也只在需要时启用。
         let sz = window.inner_size();
@@ -1328,9 +1351,18 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn user_event(&mut self, _el: &ActiveEventLoop, event: UserEvent) {
-        enter_runtime!(self);
         match event {
+            #[cfg(target_os = "ios")]
+            UserEvent::SceneChanged => {
+                if ios_scene::active() {
+                    self.resumed(_el);
+                } else {
+                    self.suspended(_el);
+                }
+                return;
+            }
             UserEvent::TaskPoll(runnable) => {
+                enter_runtime!(self);
                 runnable.run();
             }
         }
@@ -1382,6 +1414,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn suspended(&mut self, _el: &ActiveEventLoop) {
+        #[cfg(target_os = "ios")]
+        if ios_scene::active() || !std::mem::take(&mut self.scene_active) {
+            return;
+        }
         enter_runtime!(self);
         tracing::info!("进入后台,主动回收内存");
         self.resume_pending = true;
@@ -1459,6 +1495,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.relayout_overlays();
             }
             WindowEvent::RedrawRequested => {
+                #[cfg(target_os = "ios")]
+                if !ios_scene::active() {
+                    return;
+                }
                 // OS 驱动的重绘(窗口暴露/尺寸变化),以及 iOS 的正常出帧路径。
                 // 桌面的游戏帧已改在 about_to_wait 里同轮直渲(省一次往返),这里主要兜 OS 重绘。
                 self.redraw_now();
@@ -1705,6 +1745,11 @@ impl ApplicationHandler<UserEvent> for App {
 
     // 锁帧驱动:推进 tokio 异步 + 按 SWF 帧率 tick + 仅脏时请求重绘 + 睡到下一帧(渲染在 RedrawRequested 做)
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "ios")]
+        if !ios_scene::active() {
+            el.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         enter_runtime!(self);
         if self.last_mem_breakdown.elapsed() >= Duration::from_secs(10) {
             self.last_mem_breakdown = Instant::now();
@@ -1916,6 +1961,8 @@ fn apply_pool_budget() {
 /// event_loop 由各平台入口按平台方式构造后传入(安卓要 with_android_app)。
 pub fn run(event_loop: EventLoop<UserEvent>) -> anyhow::Result<()> {
     let proxy = event_loop.create_proxy();
+    #[cfg(target_os = "ios")]
+    ios_scene::register(proxy.clone());
     let mut app = App::new(proxy)?;
     event_loop.run_app(&mut app)?;
     Ok(())
