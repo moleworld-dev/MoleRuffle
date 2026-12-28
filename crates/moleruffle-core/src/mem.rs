@@ -142,11 +142,13 @@ pub fn total_ram_mb() -> u64 {
 /// 空闲离屏池预算，不含正在使用的纹理。读取失败时采用保守值。
 /// 仅移动宿主在引擎读取环境变量后调用，保留显式预算及旧行为回退。
 pub fn apply_mobile_pool_budget() {
+    let shared = std::env::var("MOLE_MOBILE_POOL").as_deref() != Ok("0");
+    ruffle_render::evict::set_shared_pool_budget(shared);
     if std::env::var("MOLE_POOL_BUDGET_MB").is_ok() {
         return;
     }
     let ram = total_ram_mb();
-    let budget = if std::env::var("MOLE_MOBILE_POOL").as_deref() == Ok("0") {
+    let budget = if !shared {
         if cfg!(target_os = "android") { 0 } else { 288 }
     } else {
         mobile_budget_mb(ram)
