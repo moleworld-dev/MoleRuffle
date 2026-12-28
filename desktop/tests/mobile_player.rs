@@ -35,6 +35,7 @@ fn play(name: &str, frames: usize) -> Vec<String> {
     let events = Events::default();
     let player = PlayerBuilder::new()
         .with_scene_library_gc(true)
+        .with_detached_loader_info(std::env::var("MOLE_DETACHED_LOADER_INFO").as_deref() != Ok("0"))
         .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
         .with_bitmap_gc(std::env::var("MOLE_BITMAP_GC").as_deref() != Ok("0"))
         .with_loader_unload_events(std::env::var("MOLE_LOADER_UNLOAD").as_deref() != Ok("0"))
@@ -107,5 +108,13 @@ fn row_copy() {
             "ff00ff00 ff7f0080 ffffffff ffff0000",
             "ff00ff00 ff0000fe ffffffff ffff0000",
         ]
+    );
+}
+
+#[test]
+fn detached_first_frame() {
+    assert_eq!(
+        play("Detached.swf", 16),
+        ["detached=true owner=true", "map restored"]
     );
 }

@@ -42,7 +42,10 @@ fn unload_100_scenes() {
         // 不调用开关，验证其它宿主得到的引擎默认行为。
         builder
     } else {
-        builder.with_scene_library_gc(true)
+        builder
+            .with_scene_library_gc(true)
+            .with_detached_loader_info(true)
+            .with_loader_unload_events(true)
     };
     let player = builder
         .with_movie(root)

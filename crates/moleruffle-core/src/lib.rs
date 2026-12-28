@@ -205,6 +205,7 @@ fn load_flags_file(set_default: impl Fn(&str, &str)) {
 /// flags.txt 允许设置的开关(都是新功能的回退开关,取值 0/1)。
 const FLAG_KEYS: &[&str] = &[
     "MOLE_CJK_DEVICE_FONTS",
+    "MOLE_DETACHED_LOADER_INFO",
     "MOLE_LOADER_UNLOAD",
     "MOLE_BITMAP_ROWS",
     "MOLE_MOBILE_POOL",
@@ -253,6 +254,13 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
     let builder = builder.with_align(ruffle_core::StageAlign::TOP, true);
 
     // 只允许独立子域的场景库随最后一个使用者回收。引擎对其他宿主默认关。
+    // 官方服小游戏的独立子时间轴会在挂到舞台前用 loaderInfo.sharedEvents 通知宿主。
+    // 单独开放此项，不改变应用域查找顺序和跳帧规则。
+    let detached_info = match std::env::var("MOLE_DETACHED_LOADER_INFO").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => server::selected().id == server::OFFICIAL.id,
+    };
     let scene_gc = std::env::var("MOLE_SCENE_GC").as_deref() != Ok("0");
     let bitmap_gc = match std::env::var("MOLE_BITMAP_GC").as_deref() {
         Ok("0") => false,
@@ -262,6 +270,7 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
     tracing::info!("独立场景库回收 {scene_gc}，动态位图增量回收 {bitmap_gc}");
     builder
         .with_scene_library_gc(scene_gc)
+        .with_detached_loader_info(detached_info)
         .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
         .with_bitmap_gc(bitmap_gc)
         .with_loader_unload_events(std::env::var("MOLE_LOADER_UNLOAD").as_deref() != Ok("0"))

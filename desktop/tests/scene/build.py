@@ -10,13 +10,20 @@ jar = root.parent / "ruffle-fork/tools/asc/asc.jar"
 abc = max(root.glob("target/*/build/ruffle_core-*/out/playerglobal_import.abc"),
           key=lambda file: file.stat().st_mtime)
 with tempfile.TemporaryDirectory() as temp:
-    for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy"):
+    for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy", "Detached", "DetachedChild"):
         source = Path(temp, name + ".as")
         source.write_bytes((here / source.name).read_bytes())
         subprocess.run(["java", "-XX:ActiveProcessorCount=1", "-classpath", jar,
                         "macromedia.asc.embedding.Main", "-AS3", "-import", abc,
                         "-swf", f"{name},64,64,24", source.name], cwd=temp, check=True)
         swf = bytearray(source.with_suffix(".swf").read_bytes())
+        # 将类绑定到子时间轴而非根。根自带 LoaderInfo，不能复现脱离舞台的子元件。
+        if name == "DetachedChild":
+            tag = struct.pack("<HHH", (76 << 6) | 18, 1, 0) + b"DetachedChild\0"
+            assert swf.count(tag) == 1
+            sprite = struct.pack("<HHHHH", (39 << 6) | 8, 24, 1, 1 << 6, 0)
+            symbol = struct.pack("<HHH", (76 << 6) | 18, 1, 24) + b"DetachedChild\0"
+            swf = swf.replace(tag, sprite + symbol)
         # 场景带两个时间轴帧。若类丢失了符号绑定，空白影片剪辑只有一帧。
         if name == "Scene":
             assert swf[:3] == b"FWS" and swf[-2:] == b"\x40\x00"
