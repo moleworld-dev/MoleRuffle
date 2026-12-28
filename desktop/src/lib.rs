@@ -1067,7 +1067,7 @@ impl App {
         }
         self.settings_ui_dirty = false;
         let safe = safe_insets(&window);
-        ui.run(&window, render_scale(), (safe.left, safe.top, safe.right, safe.bottom));
+        ui.run(&window, render_scale(), safe);
         if !ui.open && active {
             // 刚关闭:再运行一帧(只剩齿轮)把面板擦掉。
             self.settings_ui_dirty = true;
@@ -1430,7 +1430,9 @@ impl ApplicationHandler<UserEvent> for App {
         // 设置浮层先看:被它吃掉的输入不再交给游戏。
         #[cfg(not(target_os = "android"))]
         if let (Some(ui), Some(w)) = (self.settings_ui.as_mut(), self.window.clone()) {
-            if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
+            if matches!(event, WindowEvent::ScaleFactorChanged { .. })
+                || (matches!(event, WindowEvent::Resized(_)) && ui.layout_changed(&w))
+            {
                 self.settings_ui_dirty = true;
             }
             let was_open = ui.open;

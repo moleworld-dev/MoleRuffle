@@ -63,6 +63,8 @@ pub struct SettingsUi {
     fonts_loaded: bool,
     /// 齿轮按钮的区域(逻辑点)。
     gear: egui::Rect,
+    // UIKit 的布局通知不一定意味着尺寸变化。保留安全区以识别折叠和旋转。
+    layout: Option<(winit::dpi::PhysicalSize<u32>, f64, crate::pad_layout::Insets)>,
     /// 正在按齿轮的触摸 / 鼠标(按下在齿轮上的这一次一直归浮层,直到抬起)。
     gear_capture: Option<Option<u64>>,
     modifiers: ModifiersState,
@@ -110,6 +112,7 @@ impl SettingsUi {
             boot_server_id: server_id,
             fonts_loaded: false,
             gear: egui::Rect::NOTHING,
+            layout: None,
             gear_capture: None,
             modifiers: ModifiersState::empty(),
             toast: None,
@@ -288,8 +291,12 @@ impl SettingsUi {
         self.open = open;
     }
 
+    pub fn layout_changed(&self, window: &Window) -> bool {
+        self.layout != Some((window.inner_size(), window.scale_factor(), crate::safe_insets(window)))
+    }
+
     /// 运行一帧界面并把结果交给叠加回调。`render_scale` 是游戏的渲染分辨率比例。
-    pub fn run(&mut self, window: &Window, render_scale: f64, safe: (f64, f64, f64, f64)) {
+    pub fn run(&mut self, window: &Window, render_scale: f64, safe: crate::pad_layout::Insets) {
         if !self.fonts_loaded {
             self.fonts_loaded = true;
             install_cjk_font(&self.ctx);
@@ -297,13 +304,15 @@ impl SettingsUi {
         let scale = window.scale_factor();
         let size = window.inner_size();
         let (w, h) = (size.width as f64 / scale, size.height as f64 / scale);
-        self.gear = gear_rect(w, h, safe);
+        self.layout = Some((size, scale, safe));
+        self.gear = gear_rect(w, h, (safe.left, safe.top, safe.right, safe.bottom));
         let raw = self.state.take_egui_input(window);
         let output = self.ctx.clone().run(raw, |ctx| self.ui(ctx));
         self.state
             .handle_platform_output(window, output.platform_output);
         let ppp = (scale * render_scale) as f32;
-        let primitives = self.ctx.tessellate(output.shapes, ppp);
+        // 字形必须按排版时的像素密度生成。下采样比例仅作用于最终绘制目标。
+        let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         let mut sh = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         sh.primitives = primitives;
         sh.pixels_per_point = ppp;
