@@ -204,6 +204,7 @@ fn load_flags_file(set_default: impl Fn(&str, &str)) {
 
 /// flags.txt 允许设置的开关(都是新功能的回退开关,取值 0/1)。
 const FLAG_KEYS: &[&str] = &[
+    "MOLE_CJK_DEVICE_FONTS",
     "MOLE_SCENE_GC",
     "MOLE_DIRTY_RECT",
     "MOLE_CAB_MEMO",
@@ -436,14 +437,12 @@ const LATIN_ONLY_DEVICE_FONTS: &[&str] = &[
     "Consolas",
 ];
 
-/// MoleRuffle opt-in:`MOLE_CJK_DEVICE_FONTS=1` 时,对 `LATIN_ONLY_DEVICE_FONTS`
-/// 里的纯拉丁字体名跳过系统精确匹配,改用带中文的回退字体解析,修复世界地图弹窗
-/// 提示行等动态文本 "* --"(中文缺字)问题。默认关闭 = 保持上游/现状行为
-/// (与共用此 fork 的“摩尔勇士”同事一致,不影响他们)。
+/// 仅本客户端的设备字体使用中文回退。嵌入字体与其他 Ruffle 宿主不受影响。
+/// 设置 MOLE_CJK_DEVICE_FONTS=0 可恢复纯拉丁字体精确匹配。
 fn mole_cjk_device_fonts() -> bool {
     use std::sync::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("MOLE_CJK_DEVICE_FONTS").as_deref() == Ok("1"))
+    *FLAG.get_or_init(|| std::env::var("MOLE_CJK_DEVICE_FONTS").as_deref() != Ok("0"))
 }
 
 /// 设备字体回退顺序:任何字体名都先试精确匹配,失败再依次退到这些
@@ -661,7 +660,7 @@ impl MoleUiBackend {
 
 impl UiBackend for MoleUiBackend {
     fn load_device_font(&self, query: &FontQuery, register: &mut dyn FnMut(FontDefinition)) {
-        // 0) opt-in(MOLE_CJK_DEVICE_FONTS=1):游戏请求的是已知纯拉丁字体名
+        // 0) 游戏请求的是已知纯拉丁字体名
         //    (Times New Roman / Arial / Tahoma …)时,跳过第 1 步的系统精确匹配
         //    ——否则 macOS/Windows 会命中真正的纯拉丁字体,导致中文缺字(世界地图
         //    提示行显示 "* --")。直接落到下面的中文回退链 / 打包字体来补中文。
