@@ -15,7 +15,7 @@ repository = "https://github.com/moleworld-dev/MoleRuffle"
 authors = ["moleworld-dev"]
 
 [workspace.dependencies]
-# 上游 368c4b656 迁移分支，与同分支的私有引擎配套使用。
+# 上游 e21bbfc32 迁移分支，与同分支的私有引擎配套使用。
 ruffle_core = { path = "../ruffle-fork/core", features = ["audio", "mp3", "aac", "nellymoser", "default_compatibility_rules"] }
 ruffle_render = { path = "../ruffle-fork/render" }
 ruffle_render_wgpu = { path = "../ruffle-fork/render/wgpu" }

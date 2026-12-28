@@ -337,7 +337,7 @@ fn render_dims(window: &Window) -> (u32, u32) {
 }
 
 /// 内嵌的 Ruffle 引擎 git rev(pin 在 Cargo.toml;ruffle_core 不导出库版本常量,故硬编码)。给 HUD 显示。
-const RUFFLE_REV: &str = "Ruffle @368c4b656";
+const RUFFLE_REV: &str = "Ruffle @e21bbfc32";
 
 /// wgpu Backend → 友好字符串(给 HUD"渲染 API"行)。
 #[cfg(target_os = "ios")]
