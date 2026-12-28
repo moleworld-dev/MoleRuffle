@@ -1,4 +1,13 @@
 fn main() {
+    // 与 Ruffle 桌面壳一致，给 Windows 主线程上的嵌套时间轴留出栈空间。
+    // 只扩大虚拟地址预留，提交页数仍由链接器决定。
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => println!("cargo:rustc-link-arg-bins=/STACK:4000000"),
+            Ok("gnu") => println!("cargo:rustc-link-arg-bins=-Wl,--stack,4000000"),
+            _ => {}
+        }
+    }
     // iOS 主线程默认栈仅 1MB。摩尔庄园部分场景(深层嵌套显示列表 / 递归 AS 脚本)递归很深,
     // 会撑爆主线程栈 → 撞栈保护页 EXC_BAD_ACCESS/SIGSEGV(真机崩溃报告:三函数逐层递归、
     // "Could not determine thread index for stack guard region")。winit 的事件循环(及其上跑的
