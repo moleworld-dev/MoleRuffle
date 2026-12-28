@@ -307,7 +307,7 @@ impl SettingsUi {
         self.layout = Some((size, scale, safe));
         self.gear = gear_rect(w, h, (safe.left, safe.top, safe.right, safe.bottom));
         let raw = self.state.take_egui_input(window);
-        let output = self.ctx.clone().run(raw, |ctx| self.ui(ctx));
+        let mut output = self.ctx.clone().run_pass(raw, |ctx| self.ui(ctx));
         self.state
             .handle_platform_output(window, output.platform_output);
         let ppp = (scale * render_scale) as f32;
@@ -316,8 +316,8 @@ impl SettingsUi {
         let mut sh = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         sh.primitives = primitives;
         sh.pixels_per_point = ppp;
-        sh.pending_set.extend(output.textures_delta.set);
-        sh.pending_free.extend(output.textures_delta.free);
+        sh.pending_set.extend(output.textures_delta.set.drain().flat_map(|(id, updates)| updates.into_iter().map(move |update| (id, update))));
+        sh.pending_free.extend(output.textures_delta.free.drain());
     }
 
     /// 打开时需要持续重绘(动画、输入反馈)。

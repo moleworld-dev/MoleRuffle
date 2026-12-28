@@ -15,19 +15,17 @@ repository = "https://github.com/moleworld-dev/MoleRuffle"
 authors = ["moleworld-dev"]
 
 [workspace.dependencies]
-# ── Ruffle 引擎:钉死在一个已【实测能在线跑通 mole.61.com】的 commit ──
-# 实测:cargo build -p ruffle_desktop @304a3c9d,跑 http://mole.61.com/Client.swf
-# 成功进入游戏世界、原生 TCP 连真实服务器、收发二进制协议、9.5 分钟零崩。
-ruffle_core = { git = "https://github.com/ruffle-rs/ruffle", rev = "304a3c9dcaf42ed6d4b1c8bbd05f10d21f407c2e", features = ["audio", "mp3", "aac", "nellymoser", "default_compatibility_rules"] }
-ruffle_render = { git = "https://github.com/ruffle-rs/ruffle", rev = "304a3c9dcaf42ed6d4b1c8bbd05f10d21f407c2e" }
-ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle", rev = "304a3c9dcaf42ed6d4b1c8bbd05f10d21f407c2e" }
+# 上游 368c4b656 迁移分支，与同分支的私有引擎配套使用。
+ruffle_core = { path = "../ruffle-fork/core", features = ["audio", "mp3", "aac", "nellymoser", "default_compatibility_rules"] }
+ruffle_render = { path = "../ruffle-fork/render" }
+ruffle_render_wgpu = { path = "../ruffle-fork/render/wgpu" }
 # default-features=false 去掉默认 native-tls(会拉 openssl,安卓交叉编不了);TLS 后端改由
 # desktop/Cargo.toml 分平台给(非安卓 native-tls 走系统 Security.framework,安卓 rustls 纯 Rust)。
-ruffle_frontend_utils = { git = "https://github.com/ruffle-rs/ruffle", rev = "304a3c9dcaf42ed6d4b1c8bbd05f10d21f407c2e", default-features = false, features = ["cpal", "navigator"] }
+ruffle_frontend_utils = { path = "../ruffle-fork/frontend-utils", default-features = false, features = ["cpal", "navigator"] }
 
 # ── 与 Ruffle 完全对齐的版本(否则 wgpu surface 类型对不上)──
 url = "2.5.8"
-wgpu = "27.0.1"
+wgpu = "30.0.2"
 winit = "0.30.13"
 raw-window-handle = "0.6.2"
 futures = "0.3.32"
@@ -60,40 +58,3 @@ strip = false
 opt-level = 3
 
 # ───────────────────────────────────────────────────────────────────────────
-# wgpu-core 本地补丁(vendor/wgpu-core = 官方 27.0.3 + MoleRuffle 改动,搜 "MoleRuffle:")。
-# 改动 1:Metal 单命令缓冲快路径 —— 渲染通道不再各开 2 个 MTLCommandBuffer(其中 Pre Pass 在 Metal 上
-# 恒为空)。运行时开关 MOLE_METAL_SINGLE_CB=1 才启用,关掉即与官方逐行为一致。
-# 改动 2:只读观测计数器 wgpu_core::mole_stats(每帧渲染通道 / 拷贝段 / 绘制数),给 [perf] 行用。
-# 升级 wgpu 时:重新拷贝新版本源码,把 src/lib.rs(mole_stats)、src/command/{mod,render,memory_init}.rs
-# 里带 "MoleRuffle:" 标记的改动搬过去。
-# 回退:删掉这一段 + vendor/wgpu-core,`cargo build` 即回到官方 crate。
-# ───────────────────────────────────────────────────────────────────────────
-[patch.crates-io]
-wgpu-core = { path = "vendor/wgpu-core" }
-# wgpu-hal 本地补丁:Metal 着色器/管线编译不再持有设备锁(见 vendor/wgpu-hal/MOLERUFFLE.md)。
-wgpu-hal = { path = "vendor/wgpu-hal" }
-
-# ───────────────────────────────────────────────────────────────────────────
-# 【可一键回退】本地 Ruffle fork:把所有出自 ruffle git 源的 crate 重定向到本地克隆
-# (../ruffle-fork,纯净基线 = pin 的 304a3c9)。用于自研纹理驻留/逐出省内存。
-# 必须覆盖 Cargo.lock 中所有 git+ruffle 的 crate(共 15),漏一个会出现两份 ruffle_core
-# → "expected struct X found struct X" 诡异编译错。当前 fork 是逐字节纯净拷贝,接上后
-# 编译产物应与纯 pin 一致(零行为改动),先验证管线;之后再在 fork 内分阶段改。
-# 回退:删掉整个 [patch.*] 段 + `cargo build` 即回到纯净 pin。
-# ───────────────────────────────────────────────────────────────────────────
-[patch."https://github.com/ruffle-rs/ruffle"]
-swf                   = { path = "../ruffle-fork/swf" }
-ruffle_common         = { path = "../ruffle-fork/core/common" }
-ruffle_core           = { path = "../ruffle-fork/core" }
-ruffle_macros         = { path = "../ruffle-fork/core/macros" }
-ruffle_render         = { path = "../ruffle-fork/render" }
-ruffle_render_wgpu    = { path = "../ruffle-fork/render/wgpu" }
-ruffle_video          = { path = "../ruffle-fork/video" }
-ruffle_wstr           = { path = "../ruffle-fork/wstr" }
-ruffle_frontend_utils = { path = "../ruffle-fork/frontend-utils" }
-naga-agal             = { path = "../ruffle-fork/render/naga-agal" }
-naga-pixelbender      = { path = "../ruffle-fork/render/naga-pixelbender" }
-pixel_bender          = { path = "../ruffle-fork/render/pixel_bender" }
-flv-rs                = { path = "../ruffle-fork/flv" }
-asc                   = { path = "../ruffle-fork/tools/asc" }
-build_playerglobal    = { path = "../ruffle-fork/core/build_playerglobal" }

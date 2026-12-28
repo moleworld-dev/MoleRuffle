@@ -156,8 +156,6 @@ struct App {
     perf_tick_sum_us: u128,
     perf_tick_max_us: u128,
     perf_tick_window: Instant,
-    /// [perf] 上次取样时 wgpu-core 观测计数器的累计值(通道 / 拷贝段 / 绘制),取差值算每帧数量。
-    perf_gpu_last: [usize; 4],
     /// [perf] 上次取样时各来源通道数的累计值(下标见 ruffle_render::evict::PassKind)。
     perf_kind_last: [usize; ruffle_render::evict::PASS_KIND_COUNT],
     /// [perf] 上次取样时脏矩形统计的累计值(见 ruffle_render::evict::DIRTY_STATS)。
@@ -339,7 +337,7 @@ fn render_dims(window: &Window) -> (u32, u32) {
 }
 
 /// 内嵌的 Ruffle 引擎 git rev(pin 在 Cargo.toml;ruffle_core 不导出库版本常量,故硬编码)。给 HUD 显示。
-const RUFFLE_REV: &str = "Ruffle @304a3c9";
+const RUFFLE_REV: &str = "Ruffle @368c4b656";
 
 /// wgpu Backend → 友好字符串(给 HUD"渲染 API"行)。
 #[cfg(target_os = "ios")]
@@ -407,7 +405,6 @@ impl App {
             perf_tick_sum_us: 0,
             perf_tick_max_us: 0,
             perf_tick_window: Instant::now(),
-            perf_gpu_last: [0; 4],
             perf_kind_last: [0; ruffle_render::evict::PASS_KIND_COUNT],
             perf_dirty_last: [0; 7],
             perf_memo_last: [0; 4],
@@ -499,7 +496,7 @@ impl App {
             use ruffle_render_wgpu::target::SwapChainTarget;
 
             let instance =
-                create_wgpu_instance(wgpu::Backends::PRIMARY, wgpu::BackendOptions::default());
+                create_wgpu_instance(wgpu::Backends::PRIMARY, wgpu::BackendOptions::default(), None);
             let surface = unsafe {
                 instance
                     .create_surface_unsafe(
@@ -513,6 +510,7 @@ impl App {
                     power_preference: wgpu::PowerPreference::HighPerformance,
                     compatible_surface: Some(&surface),
                     force_fallback_adapter: false,
+                    apply_limit_buckets: false,
                 },
             ))
             .expect("无可用 GPU 适配器");
@@ -527,8 +525,8 @@ impl App {
             limits = limits.using_alignment(adapter.limits());
             limits.max_uniform_buffer_binding_size =
                 adapter.limits().max_uniform_buffer_binding_size;
-            limits.max_inter_stage_shader_components =
-                adapter.limits().max_inter_stage_shader_components;
+            limits.max_inter_stage_shader_variables =
+                adapter.limits().max_inter_stage_shader_variables;
             limits.max_color_attachments = 4;
             limits.max_texture_dimension_2d = limits.max_texture_dimension_2d.min(4096);
 
@@ -572,8 +570,6 @@ impl App {
             let _ = GPU_DEVICE.set(descriptors.device.clone());
             // 后台预建滤镜/离屏表面的渲染管线(ruffle-fork descriptors.rs)。不预建的话它们在登录页
             // 首次出现发光/模糊时在主线程上编译,卡 100~170ms;现在主 SWF 还在下载,正好空闲。
-            // vendor/wgpu-hal 补丁的编译期绊线:补丁没被用上时这里编译失败(见 vendor/wgpu-hal/MOLERUFFLE.md)。
-            const _: bool = wgpu::hal::MOLERUFFLE_PATCHED_METAL_COMPILE_UNLOCKED;
             // 后台预建只对 Metal / Vulkan 有意义:GL 后端编译期间持有 GL 上下文锁,预建反而挡主线程。
             // MOLE_PREWARM=0 关掉(对照用)。
             let backend = descriptors.adapter.get_info().backend;
@@ -651,24 +647,6 @@ impl App {
         let n = self.perf_render_n.max(1) as f64;
         let render_ms = self.perf_render_sum_us as f64 / 1000.0 / n;
         let render_max_ms = self.perf_render_max_us as f64 / 1000.0;
-        // 经 wgpu 的重导出(wgpu::wgc)读 vendor/wgpu-core 的计数器:保证读的就是 wgpu 实际用的那份
-        // wgpu-core。升级 wgpu 而忘了更新 vendor 时这里会编译失败,而不是补丁静默失效(审查指出)。
-        let gpu_now = [
-            wgpu::wgc::mole_stats::RENDER_PASSES.load(Relaxed),
-            wgpu::wgc::mole_stats::COPY_SEGMENTS.load(Relaxed),
-            wgpu::wgc::mole_stats::DRAWS.load(Relaxed),
-            wgpu::wgc::mole_stats::FAST_PASSES.load(Relaxed),
-        ];
-        let gpu_last = self.perf_gpu_last;
-        let per_frame = |i: usize| gpu_now[i].saturating_sub(gpu_last[i]) as f64 / n;
-        let (passes, segments, draws) = (per_frame(0), per_frame(1), per_frame(2));
-        // Metal 单命令缓冲快路径覆盖的通道占比(非 Metal 后端恒为 0)。
-        let fast_pct = if passes > 0.0 {
-            per_frame(3) / passes * 100.0
-        } else {
-            0.0
-        };
-        self.perf_gpu_last = gpu_now;
 
         let mut kinds = [0.0f64; ruffle_render::evict::PASS_KIND_COUNT];
         for (i, k) in kinds.iter_mut().enumerate() {
@@ -821,7 +799,7 @@ impl App {
         self.perf_render_n = 0;
         self.perf_render_max_us = 0;
         format!(
-            "render 均{render_ms:>5.2}/峰{render_max_ms:>5.2}ms | 每帧 通道{passes:>5.1}({kinds}) 拷贝段{segments:>5.1} 绘制{draws:>6.1} 快路径{fast_pct:>3.0}% | 脏矩形 {dirty} | 烘焙 {memo} | 混合层 {blend_text} | 形状 {shape_text} | 逻辑 {logic} | 帧分段 {segments_text}"
+            "render 均{render_ms:>5.2}/峰{render_max_ms:>5.2}ms | 引擎通道({kinds}) | 脏矩形 {dirty} | 烘焙 {memo} | 混合层 {blend_text} | 形状 {shape_text} | 逻辑 {logic} | 帧分段 {segments_text}"
         )
     }
 
@@ -941,19 +919,18 @@ impl App {
         let cab = mb(ruffle_render::evict::EMPTY_LIVE_BYTES.load(Relaxed));
         let movies = ruffle_core::tag_utils::LIVE_MOVIES[0].load(Relaxed);
         let movie_mb = mb(ruffle_core::tag_utils::LIVE_MOVIES[1].load(Relaxed) as u64);
-        let (gc_objects, gc_bytes, libraries, pixels) = self
+        let (gc_objects, libraries, pixels) = self
             .with_player(|p| {
-                let (count, bytes) = p.gc_stats();
-                (count, bytes, p.library_movie_count(), p.tracked_bitmap_bytes())
+                let count = p.gc_object_count();
+                (count, p.library_movie_count(), p.tracked_bitmap_bytes())
             })
             .unwrap_or_default();
         tracing::info!(
-            "[内存分类] 足迹 {foot}MB = GPU {gpu} + 堆 {heap} + 其余 {rest} | GPU 内:库位图 {lib_bitmaps}({lib_count}张) 缓存位图 {cab} 网格 {mesh}({mesh_count}个) 离屏池闲置 {} 复用池 {} 烘焙 {} 脏矩形 {} | 堆内:GC {}MB({gc_objects}个对象) 影片 {movies}个/{movie_mb}MB 库 {libraries}个 动态位图字节 {pixels:?}",
+            "[内存分类] 足迹 {foot}MB = GPU {gpu} + 堆 {heap} + 其余 {rest} | GPU 内:库位图 {lib_bitmaps}({lib_count}张) 缓存位图 {cab} 网格 {mesh}({mesh_count}个) 离屏池闲置 {} 复用池 {} 烘焙 {} 脏矩形 {} | 堆内:GC {gc_objects}个对象 影片 {movies}个/{movie_mb}MB 库 {libraries}个 动态位图字节 {pixels:?}",
             mb(ev[0].load(Relaxed)),
             mb(ev[1].load(Relaxed)),
             mb(ev[2].load(Relaxed)),
             mb(ev[3].load(Relaxed)),
-            mb(gc_bytes as u64),
         );
     }
 
@@ -1961,7 +1938,8 @@ fn gpu_allocated_mb() -> Option<u64> {
     let device = GPU_DEVICE.get()?;
     // SAFETY: 只读查询设备属性,不创建 / 销毁任何资源。
     let hal = unsafe { device.as_hal::<wgpu::hal::api::Metal>() }?;
-    let bytes = hal.raw_device().lock().current_allocated_size();
+    use objc2_metal::MTLDevice;
+    let bytes = hal.raw_device().currentAllocatedSize() as u64;
     Some(bytes / (1024 * 1024))
 }
 
