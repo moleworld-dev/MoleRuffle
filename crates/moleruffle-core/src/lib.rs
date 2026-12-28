@@ -197,6 +197,7 @@ fn load_flags_file() {
 
 /// flags.txt 允许设置的开关(都是新功能的回退开关,取值 0/1)。
 const FLAG_KEYS: &[&str] = &[
+    "MOLE_SCENE_GC",
     "MOLE_DIRTY_RECT",
     "MOLE_CAB_MEMO",
     "MOLE_BLEND_DEFER",
@@ -239,7 +240,11 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     let builder = builder.with_align(ruffle_core::StageAlign::TOP, true);
 
+    // 只允许独立子域的场景库随最后一个使用者回收。引擎对其他宿主默认关。
+    let scene_gc = std::env::var("MOLE_SCENE_GC").as_deref() != Ok("0");
+    tracing::info!("独立场景库回收 {scene_gc}");
     builder
+        .with_scene_library_gc(scene_gc)
         .with_autoplay(true)
         .with_letterbox(Letterbox::On)
         .with_quality(quality)
