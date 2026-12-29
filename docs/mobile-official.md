@@ -44,6 +44,21 @@ Duo 横屏全宽显示时，设置和手柄入口位于顶部，方向键和空�
 
 [原报告](https://github.com/moleworld-dev/MoleRuffle/issues/2) 运行环境是 Windows 11 x64。官服地图可看到中文，资源中存在“洛克…城堡大厅”完整字符串。不能据此排除 Windows 上只显示省略号的现象。西部游乐场单人版摩尔大富翁在抽牌结束时两次出现 `Error #2006`，调用经过 `cardMovieOver`、`stopAllMovieClip` 和 `getChildAt`。手动确认退出后地图恢复，可以重新打开地图面板。此路径没有覆盖正常结算、好友邀请、拉姆物品、Windows 长时崩溃以及原报告的 `defend_fla` 首帧异常。
 
+### 单人版大富翁的抽牌停顿
+
+在 iOS 27.1 的 Duo 模拟器登录官服，进入西部游乐场的单人版。旧版抽牌影片 554 的回调先要求回到首帧，再遍历子对象。子影片的跳帧会遍历整个舞台，提前执行外层仍在排队的跳转。原来可用的索引 1 此时对应的容器只剩 1 个对象，触发 `Error #2006`。棋局在这个回合停止，约两分钟后仍能手动退出。
+
+原有 `MOLE_AVM_FIXES` 同时改变应用域的定义查找顺序。新选项只改变帧脚本内嵌套跳转的执行顺序，等外层脚本返回再完成跳转。官服默认开，其他宿主默认关。将 `MOLE_DEFER_GOTO=0` 加入 `flags.txt` 后重启可回退。已有整组兼容选项的项目仍沿用原行为。没有更改 `getChildAt` 的正常越界异常。
+
+离线样例 `NestedGoto.as` 在父层第 2 帧请求跳到第 1 帧，再让子层执行一次跳帧。原实现和单项关闭时都报告 `during=1`，单项开启后为 `during=2`，两组在脚本退出后都是 `after=1`。下面第一条应通过，第二条应失败。
+
+```sh
+MOLE_AVM_FIXES=0 MOLE_DEFER_GOTO=1 cargo test --locked -p moleruffle-desktop --test mobile_player nested_goto
+MOLE_AVM_FIXES=0 MOLE_DEFER_GOTO=0 cargo test --locked -p moleruffle-desktop --test mobile_player nested_goto
+```
+
+复测使用同一台模拟器和同一官服入口，抽牌元件 526 与 554 各完成至少 6 次跳转。每次都在脚本退出后执行排队的跳帧，前 12 次未再触发越界。
+
 ## 真机验收仍需完成
 
 在同一台手机、相同画质和缓存条件下依次关闭两项、只开位图共享、两项都开。每组 30 分钟，至少 16 次场景切换、10 次地图开关、5 次正常小游戏结算和 3 次前后台恢复，折叠设备再加 5 次开合。比较最后十分钟的内存趋势、实际呈现间隔、地图文字、角色与输入位置。测试游戏和加载到开始页分开记录。

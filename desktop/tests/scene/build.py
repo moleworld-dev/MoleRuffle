@@ -10,7 +10,7 @@ jar = root.parent / "ruffle-fork/tools/asc/asc.jar"
 abc = max(root.glob("target/*/build/ruffle_core-*/out/playerglobal_import.abc"),
           key=lambda file: file.stat().st_mtime)
 with tempfile.TemporaryDirectory() as temp:
-    for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy", "Detached", "DetachedChild"):
+    for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy", "Detached", "DetachedChild", "NestedGoto"):
         source = Path(temp, name + ".as")
         source.write_bytes((here / source.name).read_bytes())
         subprocess.run(["java", "-XX:ActiveProcessorCount=1", "-classpath", jar,
@@ -25,7 +25,9 @@ with tempfile.TemporaryDirectory() as temp:
             symbol = struct.pack("<HHH", (76 << 6) | 18, 1, 24) + b"DetachedChild\0"
             swf = swf.replace(tag, sprite + symbol)
         # 场景带两个时间轴帧。若类丢失了符号绑定，空白影片剪辑只有一帧。
-        if name == "Scene":
+        if name == "NestedGoto":
+            swf[3] = 10  # SWF 10 起，子时间轴跳转会重入舞台的帧脚本遍历。
+        if name in ("Scene", "NestedGoto"):
             assert swf[:3] == b"FWS" and swf[-2:] == b"\x40\x00"
             frame_count = 8 + (5 + 4 * (swf[8] >> 3) + 7) // 8 + 2
             assert struct.unpack_from("<H", swf, frame_count)[0] == 1

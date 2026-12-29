@@ -35,6 +35,7 @@ fn play(name: &str, frames: usize) -> Vec<String> {
     let events = Events::default();
     let player = PlayerBuilder::new()
         .with_scene_library_gc(true)
+        .with_deferred_script_goto(std::env::var("MOLE_DEFER_GOTO").as_deref() != Ok("0"))
         .with_detached_loader_info(std::env::var("MOLE_DETACHED_LOADER_INFO").as_deref() != Ok("0"))
         .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
         .with_bitmap_gc(std::env::var("MOLE_BITMAP_GC").as_deref() != Ok("0"))
@@ -117,4 +118,9 @@ fn detached_first_frame() {
         play("Detached.swf", 16),
         ["detached=true owner=true", "map restored"]
     );
+}
+
+#[test]
+fn nested_goto_waits_for_running_script() {
+    assert_eq!(play("NestedGoto.swf", 5), ["during=2", "after=1"]);
 }

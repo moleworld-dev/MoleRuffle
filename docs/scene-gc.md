@@ -1,6 +1,6 @@
 # 场景库回收验证
 
-配套引擎为相邻目录 `../ruffle-fork` 的 `feat/texture-evict` 分支，当前主仓至少需要引擎提交 `48fee542f`。引擎默认关闭，MoleRuffle 在创建播放器时显式开启。在 `flags.txt` 中加入 `MOLE_SCENE_GC=0` 并重启即可回退。日志里的“独立场景库回收”显示实际生效的值。
+配套引擎为相邻目录 `../ruffle-fork` 的 `feat/texture-evict` 分支，当前主仓至少需要引擎提交 `d16f1f562`。引擎默认关闭，MoleRuffle 在创建播放器时显式开启。在 `flags.txt` 中加入 `MOLE_SCENE_GC=0` 并重启即可回退。日志里的“独立场景库回收”显示实际生效的值。
 
 ## 离线回归
 

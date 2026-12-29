@@ -216,6 +216,7 @@ fn load_flags_file(set_default: impl Fn(&str, &str)) {
 const FLAG_KEYS: &[&str] = &[
     "MOLE_CJK_DEVICE_FONTS",
     "MOLE_DETACHED_LOADER_INFO",
+    "MOLE_DEFER_GOTO",
     "MOLE_LOADER_UNLOAD",
     "MOLE_BITMAP_ROWS",
     "MOLE_MOBILE_POOL",
@@ -321,6 +322,10 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
         )
         .with_shared_library_bitmaps(share_bitmaps)
         .with_idle_mesh_gc(idle_mesh_gc)
+        .with_deferred_script_goto(
+            server::selected().id == server::OFFICIAL.id
+                && std::env::var("MOLE_DEFER_GOTO").as_deref() != Ok("0"),
+        )
         .with_detached_loader_info(detached_info)
         .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
         .with_cache_gc(cache_gc)
