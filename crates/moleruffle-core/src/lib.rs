@@ -147,6 +147,7 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         #[cfg(target_os = "ios")]
         if server::selected().id == server::OFFICIAL.id {
             set_default("MOLE_REVISIT_MESH", "1");
+            set_default("MOLE_LAYERED_MESH", "1");
         }
     });
 }
@@ -241,6 +242,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_LAZY_SHAPE",
     "MOLE_VECTOR_STATE",
     "MOLE_REVISIT_MESH",
+    "MOLE_LAYERED_MESH",
     "MOLE_BITMAP_PREDECODE",
     "MOLE_BLEND_BOUNDS",
     "MOLE_EMPTY_REUSE",
