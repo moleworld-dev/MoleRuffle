@@ -113,13 +113,13 @@ pub const SPECS: &[Spec] = &[
     },
     Spec {
         key: "MOLE_INTERP",
-        label: "平滑插值(60 帧观感)",
-        help: "游戏逻辑仍是 24 帧,画面按 60 帧在两帧之间插值,移动更顺,不会加速游戏。",
+        label: "平滑插值(目标 60 帧)",
+        help: "实验选项。游戏按原速运行，移动更平滑。会更耗电，低内存手机可保持关闭。",
         group: Group::Display,
         kind: Kind::Bool,
         default: "0",
         restart: true,
-        platforms: &[Platform::Desktop],
+        platforms: if cfg!(target_os = "ios") { &[] } else { &[Platform::Desktop] },
     },
     Spec {
         key: "MOLE_START_FULLSCREEN",

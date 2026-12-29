@@ -41,3 +41,20 @@ cargo +stable test --locked -j 3 -p ruffle_render_wgpu --lib cached_mesh_keeps_p
 ```
 
 模拟器的回收节奏对照中，西部游乐场的活动脚本在事件 `BufferChange121` 中出现 `Map_10006/KFCJewelHandle` 空对象错误。切图仍能完成。该错误并非每次登录都出现，不能据此定位长期内存增长。
+
+## iOS 实验性显示插值
+
+在游戏设置的显示分组启用“平滑插值”，重启后生效。默认关闭。设置文件对应 MOLE_INTERP=1，取消后重启即可恢复。安卓设置不显示此项。保持 SWF 帧率和传入 Player::tick 的时间不变。使用已有的显示对象变换插值，重绘仍由 UIKit 的 RedrawRequested 处理。新物体、缓存位图和位移超过阈值的对象沿用现有引擎行为。逐帧替换的动画和文本未生成中间图像，变换插值可能增加最多约一个逻辑帧的视觉延迟。
+
+在 iOS 27.1 Duo 模拟器的 Map_10047，先验证插值渲染是否能与逻辑解耦。按关、开、开、关各记录约 12 秒，开启时按 16.67 毫秒请求重绘。数字来自应用侧计时和引擎逻辑帧计数，输入或系统调度会影响间隔。
+
+| 组别 | 每秒重绘 | 每秒逻辑帧 | 重绘间隔 P99（毫秒） | 每秒用于渲染的毫秒数 |
+|---|---:|---:|---:|---:|
+| 关 1 | 24.01 | 24.01 | 46.02 | 69.61 |
+| 开 1 | 58.68 | 23.94 | 19.85 | 136.84 |
+| 开 2 | 59.33 | 24.00 | 20.21 | 120.81 |
+| 关 2 | 24.01 | 24.01 | 45.69 | 62.69 |
+
+首轮插值组分别出现 5 次和 4 次超过 50 毫秒的间隔。低内存设备建议保持关闭。设置版另设独立显示时钟，在输入或网络提前唤醒时仍按原定时间安排插值帧，保留更早的游戏计时器唤醒，长时间停顿后跳过过期显示时刻。临时改成每次提前唤醒都绘制，三个时钟测试中有两个失败。
+
+本机的模拟器 SDK 缺少 MetalFX.framework，运行时也没有 MTLFXFrameInterpolatorDescriptor。真机 SDK 含框架，仍要用 [supportsDevice](https://developer.apple.com/documentation/metalfx/mtlfxframeinterpolatordescriptor/supportsdevice%28_%3A%29) 检查设备。[苹果介绍的 MetalFX 帧插值](https://developer.apple.com/videos/play/wwdc2025/211/?time=406) 需要帧间运动向量和深度纹理。这里使用 SWF 对象矩阵，未开启 MetalFX，未测实体屏幕呈现率或电量。

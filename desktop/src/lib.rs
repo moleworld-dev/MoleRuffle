@@ -52,6 +52,8 @@ mod ios_scene;
 /// iOS 纯触摸复制/粘贴工具条(原生 UIView 叠层)。
 #[cfg(target_os = "ios")]
 mod ios_textbar;
+#[cfg(any(target_os = "ios", test))]
+mod ios_pacing;
 mod keymap;
 /// 虚拟手柄自适应布局(纯函数;iOS 用,安卓壳按此移植;桌面仅跑单测)。
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -100,6 +102,8 @@ struct App {
     mouse_pos: PhysicalPosition<f64>,
     modifiers: Modifiers,
     last_tick: Instant,
+    #[cfg(target_os = "ios")]
+    display_clock: ios_pacing::DisplayClock,
     /// 游戏内高级设置浮层(见 settings_ui.rs)。
     #[cfg(not(target_os = "android"))]
     settings_ui: Option<settings_ui::SettingsUi>,
@@ -269,7 +273,6 @@ fn render_scale() -> f64 {
 
 /// 变换插值开关(MOLE_INTERP=1):逻辑仍锁 24fps,但渲染按 ~60fps 出帧,在两个逻辑帧之间
 /// 插值每个显示对象的变换 → 显示更顺却不加速游戏。默认关(正常玩=24fps)。进程级缓存一次。
-#[cfg(not(target_os = "ios"))]
 fn interp_enabled() -> bool {
     use std::sync::OnceLock;
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -374,6 +377,8 @@ impl App {
             mouse_pos: PhysicalPosition::new(0.0, 0.0),
             modifiers: Modifiers::default(),
             last_tick: Instant::now(),
+            #[cfg(target_os = "ios")]
+            display_clock: Default::default(),
             #[cfg(not(target_os = "android"))]
             settings_ui: None,
             #[cfg(not(target_os = "android"))]
@@ -1946,11 +1951,14 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         #[cfg(target_os = "ios")]
-        if needs_render {
-            if let Some(w) = &self.window {
+        let sleep = {
+            let active = interp_enabled() && self.with_player(|p| p.is_playing()).unwrap_or(false);
+            let (draw, wait) = self.display_clock.schedule(now, active, needs_render, til);
+            if draw && let Some(w) = &self.window {
                 w.request_redraw();
             }
-        }
+            wait
+        };
 
         // 内存观测 + 自适应守卫 + 刷新调试 HUD:时间驱动(锁帧后空闲帧计数会停,故按 ~0.5s 间隔评估)。
         #[cfg(target_os = "ios")]
@@ -2022,8 +2030,7 @@ impl ApplicationHandler<UserEvent> for App {
         } else {
             til
         };
-        #[cfg(target_os = "ios")]
-        let sleep = til;
+
         el.set_control_flow(ControlFlow::WaitUntil(now + sleep));
     }
 }
