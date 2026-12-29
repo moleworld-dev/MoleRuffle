@@ -219,6 +219,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_LOADER_UNLOAD",
     "MOLE_BITMAP_ROWS",
     "MOLE_MOBILE_POOL",
+    "MOLE_MOBILE_GC",
     "MOLE_RIGHT_RAIL",
     "MOLE_SWF_HUD",
     "MOLE_IOS_AUTOFILL",
@@ -282,6 +283,11 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
         Ok("1") => true,
         _ => server::selected().id == server::OFFICIAL.id,
     };
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let mobile_gc = server::selected().id == server::OFFICIAL.id
+        && use_mobile_gc(mem::total_ram_mb(), std::env::var("MOLE_MOBILE_GC").ok().as_deref());
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let mobile_gc = false;
     let scene_gc = std::env::var("MOLE_SCENE_GC").as_deref() != Ok("0");
     let idle_mesh_gc = match std::env::var("MOLE_IDLE_MESH_GC").as_deref() {
         Ok("0") => false,
@@ -303,9 +309,10 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
         Ok("1") => true,
         _ => cfg!(any(target_os = "ios", target_os = "android")),
     };
-    tracing::info!("缓存纹理增量回收 {cache_gc}，独立场景库回收 {scene_gc}，动态位图增量回收 {bitmap_gc}，共享库位图 {share_bitmaps}，闲置网格回收 {idle_mesh_gc}");
+    tracing::info!("缓存纹理增量回收 {cache_gc}，独立场景库回收 {scene_gc}，移动端提早回收 {mobile_gc}，动态位图增量回收 {bitmap_gc}，共享库位图 {share_bitmaps}，闲置网格回收 {idle_mesh_gc}");
     builder
         .with_scene_library_gc(scene_gc)
+        .with_mobile_gc_pacing(mobile_gc)
         .with_mole_scene_lifetime(
             scene_gc
                 && server::selected().id == server::OFFICIAL.id
@@ -928,4 +935,23 @@ mod ios_clipboard {
             pb.setString(Some(&ns));
         }
     }
+}
+
+/// 仅手机宿主调用。无法读取物理内存时保留引擎默认值。
+#[cfg(any(test, target_os = "ios", target_os = "android"))]
+fn use_mobile_gc(ram_mib: u64, flag: Option<&str>) -> bool {
+    match flag {
+        Some("0") => false,
+        Some("1") => true,
+        _ => (1..=4096).contains(&ram_mib),
+    }
+}
+
+#[test]
+fn mobile_gc_only_targets_small_devices_with_explicit_override() {
+    assert!(!use_mobile_gc(0, None));
+    assert!(use_mobile_gc(4096, None));
+    assert!(!use_mobile_gc(4097, None));
+    assert!(!use_mobile_gc(2048, Some("0")));
+    assert!(use_mobile_gc(8192, Some("1")));
 }
