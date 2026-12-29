@@ -132,6 +132,113 @@ void mole_update_rail(UIView *parent, CGRect frame, CGRect game, bool hidden) {
     rail.layer.cornerRadius = MIN(rail.frame.size.width,rail.frame.size.height) / 2;
 }
 
+// 全屏模式只让这个 44 点高的控件接收 UIKit 触摸。收起后不会拦住右侧游戏图标。
+@interface MoleMenu : UIView
+@property(nonatomic,strong) UIVisualEffectView *glass;
+@property(nonatomic,strong) UIButton *launcher, *settings, *pad;
+@property(nonatomic,strong) UIView *grip;
+@property(nonatomic) NSInteger action;
+@property(nonatomic) BOOL expanded;
+@end
+
+@implementation MoleMenu
+- (UIButton *)button:(NSString *)symbol title:(NSString *)title selector:(SEL)selector {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    button.tintColor = UIColor.whiteColor;
+    button.accessibilityLabel = title;
+    [button addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:button];
+    return button;
+}
+- (instancetype)initWithEffect:(UIVisualEffect *)effect {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        self.hidden = YES;
+        _glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+        _glass.userInteractionEnabled = NO;
+        _glass.clipsToBounds = YES;
+        [self addSubview:_glass];
+        _grip = [[UIView alloc] initWithFrame:CGRectMake(12, 3, 20, 3)];
+        _grip.layer.cornerRadius = 1.5;
+        _grip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.68];
+        _grip.layer.shadowOpacity = 0.55;
+        _grip.layer.shadowOffset = CGSizeMake(0, 1);
+        _grip.layer.shadowRadius = 1;
+        _grip.userInteractionEnabled = NO;
+        [self addSubview:_grip];
+        _launcher = [self button:@"ellipsis" title:@"展开游戏菜单" selector:@selector(openMenu)];
+        _settings = [self button:@"gearshape" title:@"设置" selector:@selector(showSettings)];
+        _pad = [self button:@"gamecontroller" title:@"手柄" selector:@selector(togglePad)];
+        _launcher.frame = _settings.frame = CGRectMake(0,0,44,44);
+        _pad.frame = CGRectMake(44,0,44,44);
+    }
+    return self;
+}
+- (void)conceal {
+    // 保留一个很细的顶部抓手，隐藏玻璃及图标，避免透明的整排触控区。
+    if (UIAccessibilityIsVoiceOverRunning() || self.hidden) return;
+    self.expanded = NO;
+    self.frame = (CGRect){ self.frame.origin, {44,44} };
+    self.settings.hidden = self.pad.hidden = YES;
+    self.launcher.hidden = NO;
+    [self.launcher setImage:nil forState:UIControlStateNormal];
+    self.glass.hidden = YES;
+    self.grip.hidden = NO;
+}
+- (void)showExpanded:(BOOL)expanded {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(conceal) object:nil];
+    self.expanded = expanded;
+    self.frame = (CGRect){ self.frame.origin, {expanded ? 88 : 44,44} };
+    self.launcher.hidden = expanded;
+    [self.launcher setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
+    self.settings.hidden = self.pad.hidden = !expanded;
+    self.grip.hidden = YES;
+    self.glass.hidden = NO;
+    CGRect target = expanded ? CGRectMake(0,2,88,40) : CGRectMake(7,7,30,30);
+    void (^resize)(void) = ^{
+        self.glass.frame = target;
+        self.glass.layer.cornerRadius = target.size.height / 2;
+    };
+    if (self.window && !UIAccessibilityIsReduceMotionEnabled()) {
+        [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState |
+            UIViewAnimationOptionAllowUserInteraction animations:resize completion:nil];
+    } else { resize(); }
+    [self performSelector:@selector(conceal) withObject:nil afterDelay:expanded ? 4.0 : 3.0];
+}
+- (void)openMenu { [self showExpanded:YES]; }
+- (void)showSettings { self.action = 1; [self showExpanded:NO]; }
+- (void)togglePad { self.action = 2; [self showExpanded:NO]; }
+@end
+
+static char menuKey;
+void mole_update_menu(UIView *parent, CGRect anchor, bool hidden, bool padOpen) {
+    MoleMenu *menu = objc_getAssociatedObject(parent, &menuKey);
+    if (!menu && !hidden) {
+        UIVisualEffectView *rail = objc_getAssociatedObject(parent, &railKey);
+        menu = [[MoleMenu alloc] initWithEffect:rail.effect];
+        [parent addSubview:menu];
+        objc_setAssociatedObject(parent, &menuKey, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!menu) return;
+    BOOL reveal = menu.hidden && !hidden;
+    menu.hidden = hidden;
+    if (hidden) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:menu];
+        menu.action = 0;
+        return;
+    }
+    menu.frame = (CGRect){anchor.origin,{menu.expanded ? 88 : 44,44}};
+    menu.pad.accessibilityLabel = padOpen ? @"收起手柄" : @"展开手柄";
+    menu.pad.tintColor = padOpen ? UIColor.systemMintColor : UIColor.whiteColor;
+    if (reveal) [menu showExpanded:NO];
+}
+int mole_take_menu(UIView *parent) {
+    MoleMenu *menu = objc_getAssociatedObject(parent, &menuKey);
+    int action = (int)menu.action;
+    if (action) menu.action = 0;
+    return action;
+}
+
 // 系统密码管理器需要同时可见、带语义的原生 UITextField。只在确认填写时读取文本。
 @interface MoleSignIn : UIView <UITextFieldDelegate>
 @property(nonatomic,strong) UIView *card;

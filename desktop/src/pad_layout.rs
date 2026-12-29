@@ -787,7 +787,8 @@ pub fn fullscreen_view(w: f64, h: f64, safe: Insets) -> Option<(Rect, [f64; 4])>
     }
     let top = (extra * 0.43).round();
     let bottom = extra - top;
-    let gesture = (safe.bottom / scale).min(bottom * 0.70);
+    // 底部工具栏本身留有边距。只让原生手柄避开手势区，游戏底图和工具栏贴边。
+    let gesture = 0.;
     let camera = ((safe.left - safe.right) / scale).clamp(-180., 180.);
     Some((
         Rect::new(0., top * scale, w, 560. * scale),
@@ -828,7 +829,9 @@ fn fullscreen_keeps_world_scale_for_both_camera_sides() {
         }
         assert!((r.h * 960. - w * 560.).abs() < 1e-6);
         assert!((r.bottom() + bottom * w / 960. - h).abs() < 1e-6);
-        assert!(top > 0. && bottom > gesture && gesture > 0.);
+        assert!(top > 0. && bottom > gesture);
+        assert_eq!(gesture, 0.);
+        assert!((r.y + (560. + bottom - gesture) * w / 960. - h).abs() < 1e-6);
         assert!((camera * w / 960. - (left - right)).abs() < 1e-6);
         assert!(fullscreen_view(h, w, safe).is_none());
     }
@@ -836,7 +839,7 @@ fn fullscreen_keeps_world_scale_for_both_camera_sides() {
 
 pub fn top_controls(w: f64, h: f64, safe: Insets, game: Rect) -> PhoneLayout {
     let x = safe.left.max(14.) + 6.;
-    let y = safe.top + 6.;
+    let y = safe.top + 2.;
     let settings = Rect::new(x, y, 44., 44.);
     let b = (h * 0.103).clamp(44., 58.);
     let bottom = h - safe.bottom - 52.;
@@ -847,7 +850,7 @@ pub fn top_controls(w: f64, h: f64, safe: Insets, game: Rect) -> PhoneLayout {
         pad: PadLayout {
             mode: Mode::Overlay,
             game,
-            toggle: Rect::new(settings.right() + 3., y, 49., 44.),
+            toggle: Rect::new(settings.right(), y, 44., 44.),
             up: Rect::new(left + b, bottom - 3. * b, b, b),
             down: Rect::new(left + b, bottom - b, b, b),
             left: Rect::new(left, bottom - 2. * b, b, b),

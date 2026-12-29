@@ -1813,6 +1813,27 @@ impl ApplicationHandler<UserEvent> for App {
             self.settings_ui_dirty = true;
         }
         #[cfg(target_os = "ios")]
+        if let Some(action) = self.gamepad.as_ref().and_then(|gp| gp.take_menu()) {
+            let before = self.held_gamepad_keys();
+            self.gamepad_touches.values_mut().for_each(|t| *t = GamepadTouch::Swallow);
+            self.emit_gamepad_changes(&before);
+            match action {
+                ios_gamepad::GamepadHit::Settings => {
+                    if let Some(ui) = &mut self.settings_ui {
+                        ui.set_open(true);
+                        self.settings_ui_dirty = true;
+                    }
+                }
+                ios_gamepad::GamepadHit::Toggle => {
+                    if let Some(gp) = self.gamepad.as_mut() {
+                        gp.toggle();
+                        self.relayout_overlays();
+                    }
+                }
+                _ => {}
+            }
+        }
+        #[cfg(target_os = "ios")]
         if let Some(overlap) = self.gamepad.as_mut().and_then(|gp| gp.keyboard_change()) {
             self.with_player(|p| p.set_mole_keyboard(overlap));
         }

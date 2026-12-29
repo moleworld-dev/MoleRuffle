@@ -19,6 +19,8 @@ unsafe extern "C" {
     fn mole_take_layout_change(panel: *const UIView) -> bool;
     fn mole_corner_radius(parent: *const UIView) -> f64;
     fn mole_status_region(parent: *const UIView) -> CGRect;
+    fn mole_update_menu(parent: *const UIView, anchor: CGRect, hidden: bool, pad_open: bool);
+    fn mole_take_menu(parent: *const UIView) -> i32;
     fn mole_prepare_rail(parent: *const UIView);
     fn mole_update_rail(parent: *const UIView, frame: CGRect, game: CGRect, hidden: bool);
 }
@@ -64,6 +66,7 @@ pub struct GamePad {
     pub stage: Option<[f64; 4]>,
     pub hud: Option<[f64; 4]>,
     rail_frame: Option<CGRect>,
+    menu: Option<CGRect>,
     /// 面板内按钮(方向/空格)。
     pad_btns: Vec<Btn>,
     /// 切换钮命中矩形(物理像素)。
@@ -154,6 +157,7 @@ impl GamePad {
             hud: None,
             keyboard: 0.,
             rail_frame: None,
+            menu: None,
             panel,
             _toggle: toggle.clone(),
             pad_btns,
@@ -241,7 +245,8 @@ impl GamePad {
                 g.h / screen_h,
             ]
         });
-        self.rail_frame = rail.map(|r| {
+        self.menu = rail.filter(|_| full.is_some()).map(|r| to_cg(r.settings));
+        self.rail_frame = rail.filter(|_| self.menu.is_none()).map(|r| {
             let first = r.settings;
             let last = if self.visible && !r.dock {
                 l.space
@@ -285,8 +290,8 @@ impl GamePad {
                     28.
                 })));
         }
-        self.settings.setHidden(rail.is_none());
-        self.settings_rect = rail.map(|r| {
+        self.settings.setHidden(rail.is_none() || self.menu.is_some());
+        self.settings_rect = rail.filter(|_| self.menu.is_none()).map(|r| {
             self.settings.setFrame(to_cg(r.settings));
             let b = r.settings;
             pad_layout::Rect::new(b.x * scale, b.y * scale, b.w * scale, b.h * scale)
@@ -413,7 +418,22 @@ impl GamePad {
         self.panel.setHidden(covered || !self.visible);
         self.settings
             .setHidden(covered || self.settings_rect.is_none());
-        self._toggle.setHidden(covered);
+        self._toggle.setHidden(covered || self.menu.is_some());
+        if let Some(parent) = self.panel.superview() {
+            unsafe {
+                mole_update_menu(&*parent, self.menu.unwrap_or_default(), covered || self.menu.is_none(), self.visible);
+            }
+        }
+    }
+
+    pub fn take_menu(&self) -> Option<GamepadHit> {
+        self.menu?;
+        let parent = self.panel.superview()?;
+        match unsafe { mole_take_menu(&*parent) } {
+            1 => Some(GamepadHit::Settings),
+            2 => Some(GamepadHit::Toggle),
+            _ => None,
+        }
     }
 
     pub fn toggle(&mut self) {
@@ -431,7 +451,7 @@ impl GamePad {
             return Some(GamepadHit::Settings);
         }
         let (tx0, ty0, tx1, ty1) = self.toggle_rect;
-        if x >= tx0 && x <= tx1 && y >= ty0 && y <= ty1 {
+        if self.menu.is_none() && x >= tx0 && x <= tx1 && y >= ty0 && y <= ty1 {
             return Some(GamepadHit::Toggle);
         }
         if !self.visible {
