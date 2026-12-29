@@ -138,6 +138,11 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         // 位图后台预解码(fork 快路径):解好未取的像素暂存在内存里,手机内存紧,预算减半(桌面 64MB)。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         set_default("MOLE_PREDECODE_MB", "32");
+        // 官服重复进图时避免重建完全相同的纯矢量网格。其他宿主保留显式选择。
+        #[cfg(target_os = "ios")]
+        if server::selected().id == server::OFFICIAL.id {
+            set_default("MOLE_REVISIT_MESH", "1");
+        }
     });
 }
 
@@ -225,6 +230,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_CAB_BLIT",
     "MOLE_XFORM_64K",
     "MOLE_LAZY_SHAPE",
+    "MOLE_REVISIT_MESH",
     "MOLE_BITMAP_PREDECODE",
     "MOLE_BLEND_BOUNDS",
     "MOLE_EMPTY_REUSE",
