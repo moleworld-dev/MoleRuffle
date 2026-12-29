@@ -222,6 +222,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_BITMAP_GC",
     "MOLE_CACHE_GC",
     "MOLE_SCENE_GC",
+    "MOLE_SCENE_LIFETIME",
     "MOLE_SHARE_LIBRARY_BITMAPS",
     "MOLE_IDLE_MESH_GC",
     "MOLE_DIRTY_RECT",
@@ -299,6 +300,11 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
     tracing::info!("缓存纹理增量回收 {cache_gc}，独立场景库回收 {scene_gc}，动态位图增量回收 {bitmap_gc}，共享库位图 {share_bitmaps}，闲置网格回收 {idle_mesh_gc}");
     builder
         .with_scene_library_gc(scene_gc)
+        .with_mole_scene_lifetime(
+            scene_gc
+                && server::selected().id == server::OFFICIAL.id
+                && std::env::var("MOLE_SCENE_LIFETIME").as_deref() != Ok("0"),
+        )
         .with_shared_library_bitmaps(share_bitmaps)
         .with_idle_mesh_gc(idle_mesh_gc)
         .with_detached_loader_info(detached_info)
