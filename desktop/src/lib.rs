@@ -914,7 +914,11 @@ impl App {
                 ui.native_gear = rect.is_some();
                 self.settings_ui_dirty = true;
             }
-            self.with_player(|p| p.set_stage_content_rect(rect));
+            let hud = gp.hud;
+            self.with_player(|p| {
+                p.set_stage_content_rect(rect);
+                p.set_mole_hud(hud);
+            });
             tracing::info!(
                 "叠层重排:{sw:.0}x{sh:.0}pt 安全区 左{:.0}右{:.0}下{:.0} → 手柄{mode:?} 取景{rect:?}",
                 safe.left,

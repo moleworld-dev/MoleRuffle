@@ -3,7 +3,7 @@
 //! 摩尔庄园靠方向键走路、空格交互。iOS 真机无实体键盘,故叠一层原生 UILabel 按钮。
 //! 复用 `ios_textbar` 同法:**非交互**叠层(userInteractionEnabled=false,触摸穿透回 winit),
 //! 由 lib.rs 的 Touch 处理按坐标命中 → 按下发 KeyDown、抬起发 KeyUp(支持按住持续走 + 多指)。
-//! 在不必缩小游戏的方屏上，默认用下方空间安放方向键和空格。
+//! 官服方屏优先重排原生游戏菜单，主动展开手柄时再给方向键和空格留位置。
 
 use objc2::rc::Retained;
 use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSString};
@@ -60,6 +60,7 @@ pub struct GamePad {
     row_keys: bool,
     settings_rect: Option<pad_layout::Rect>,
     pub stage: Option<[f64; 4]>,
+    pub hud: Option<[f64; 4]>,
     rail_frame: Option<CGRect>,
     /// 面板内按钮(方向/空格)。
     pad_btns: Vec<Btn>,
@@ -148,6 +149,7 @@ impl GamePad {
             settings,
             settings_rect: None,
             stage: None,
+            hud: None,
             rail_frame: None,
             panel,
             _toggle: toggle.clone(),
@@ -197,15 +199,28 @@ impl GamePad {
             )
         })
         .flatten();
-        self.visible = self.preference.unwrap_or(rail.is_some_and(|r| r.dock));
+        let layered = rail.filter(|r| {
+            r.dock
+                && std::env::var("MOLE_SWF_HUD").as_deref() != Ok("0")
+                && moleruffle_core::server::selected().id == "official"
+        });
+        self.visible = self
+            .preference
+            .unwrap_or(layered.is_none() && rail.is_some_and(|r| r.dock));
         self.panel.setHidden(!self.visible);
         let l = rail
             .map(|r| r.pad)
             .unwrap_or_else(|| pad_layout::compute_with(screen_w, screen_h, safe, force_overlay));
-        self.game_frame = to_cg(l.game);
+        let view = layered
+            .filter(|_| !self.visible)
+            .and_then(|r| pad_layout::expanded_view(r, screen_h, safe));
+        self.hud = view.map(|v| v.1);
+        self.game_frame = to_cg(view.map_or(l.game, |(g, _)| {
+            pad_layout::Rect::new(0., 0., g.w, screen_h)
+        }));
         self.row_keys = l.up.y == l.down.y;
         self.stage = rail.map(|r| {
-            let g = r.pad.game;
+            let g = view.map_or(r.pad.game, |v| v.0);
             [
                 g.x / screen_w,
                 g.y / screen_h,

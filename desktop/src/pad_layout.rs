@@ -719,3 +719,60 @@ fn duo_reuses_rail_and_clears_rounded_corner() {
         assert!(r.pad.buttons().iter().all(|b| !b.overlaps(&g)));
     }
 }
+
+/// 复用布局已扣除右侧系统区域和玻璃按钮的边界，避免二次扣减安全区。
+/// 返回完整地图在屏幕中的位置，以及以影片像素为单位的上、下、手势、左侧边距。
+pub fn expanded_view(layout: PhoneLayout, h: f64, safe: Insets) -> Option<(Rect, [f64; 4])> {
+    let width = layout.pad.game.right();
+    let scale = width / 960.;
+    let spare = h / scale - 560.;
+    if !layout.dock || !(110.0..=320.0).contains(&spare) {
+        return None;
+    }
+    let top = (spare * 0.43).round();
+    let lower = spare - top;
+    let bottom_safe = (safe.bottom / scale).min(lower * 0.35);
+    let inset = (safe.left / scale).min(180.0);
+    Some((
+        Rect::new(0., top * scale, width, 560. * scale),
+        [top, lower, bottom_safe, inset],
+    ))
+}
+
+#[test]
+fn duo_layers_keep_the_entire_map_and_one_rail() {
+    for (w, h, left, right, edge) in [
+        (678., 466., 84., 0., 600.),
+        (951., 669., 0., 84., 867.),
+        (951., 669., 0., 0., 873.),
+    ] {
+        let safe = Insets {
+            left,
+            right,
+            bottom: 34.,
+            top: 0.,
+        };
+        let phone = phone_screen(w, h, safe, false, None, 52.).unwrap();
+        let (map, [top, bottom, gesture, inset]) = expanded_view(phone, h, safe).unwrap();
+        let scale = map.w / 960.;
+        assert_eq!(map.right(), edge);
+        assert!(map.right() <= phone.settings.x);
+        assert!((map.h - 560. * scale).abs() < 1e-7);
+        assert!((map.y - top * scale).abs() < 1e-7);
+        assert!((h - map.bottom() - bottom * scale).abs() < 1e-7);
+        assert!((inset * scale - left).abs() < 1e-7);
+        assert!(map.y > 0. && bottom > gesture);
+        assert!(map.y + (510. + bottom - gesture) * scale < h - safe.bottom);
+    }
+}
+#[test]
+fn ordinary_wide_phones_keep_existing_layout() {
+    let safe = Insets {
+        left: 47.,
+        right: 47.,
+        bottom: 21.,
+        top: 0.,
+    };
+    let phone = phone_screen(844., 390., safe, false, None, 40.).unwrap();
+    assert!(expanded_view(phone, 390., safe).is_none());
+}
