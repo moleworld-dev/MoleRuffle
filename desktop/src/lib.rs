@@ -907,6 +907,7 @@ impl App {
         if let Some(gp) = self.gamepad.as_mut() {
             let (force_overlay, opacity) = self.pad_prefs;
             let mode = gp.layout(sw, sh, scale, safe, force_overlay, opacity);
+            gp.set_covered(self.kbd_on || self.settings_ui.as_ref().is_some_and(|ui| ui.open));
             let rect = gp.stage;
             if let Some(ui) = self.settings_ui.as_mut()
                 && ui.native_gear != rect.is_some()
@@ -1099,7 +1100,7 @@ impl App {
         ui.run(&window, render_scale(), safe);
         #[cfg(target_os = "ios")]
         if let Some(gp) = &self.gamepad {
-            gp.set_covered(ui.open);
+            gp.set_covered(ui.open || self.kbd_on);
         }
         if !ui.open && active {
             // 刚关闭:再运行一帧(只剩齿轮)把面板擦掉。
@@ -1598,7 +1599,7 @@ impl ApplicationHandler<UserEvent> for App {
                 #[cfg(target_os = "ios")]
                 {
                     let held = self.gamepad_touches.get(&id).copied();
-                    let hit = if phase == TouchPhase::Started {
+                    let hit = if phase == TouchPhase::Started && !self.kbd_on {
                         self.gamepad.as_ref().and_then(|gp| gp.hit_test(x, y))
                     } else {
                         None
@@ -1811,6 +1812,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.relayout_overlays();
             self.settings_ui_dirty = true;
         }
+        #[cfg(target_os = "ios")]
+        if let Some(overlap) = self.gamepad.as_mut().and_then(|gp| gp.keyboard_change()) {
+            self.with_player(|p| p.set_mole_keyboard(overlap));
+        }
         if self.last_mem_breakdown.elapsed() >= Duration::from_secs(10) {
             self.last_mem_breakdown = Instant::now();
             self.log_mem_breakdown();
@@ -1864,6 +1869,9 @@ impl ApplicationHandler<UserEvent> for App {
                             tb.layout(w_px as f64 / scale, scale);
                         }
                         tb.set_visible(want);
+                    }
+                    if let Some(gp) = &self.gamepad {
+                        gp.set_covered(want || self.settings_ui.as_ref().is_some_and(|ui| ui.open));
                     }
                     // 文本框失焦时清掉粘贴桥缓冲,避免下次拿到陈旧内容
                     if !want {

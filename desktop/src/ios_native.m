@@ -72,6 +72,14 @@ bool mole_take_layout_change(UIView *panel) {
     return true;
 }
 
+double mole_keyboard_overlap(UIView *panel) {
+    UIView *view = panel.superview;
+    if (!view) return 0;
+    CGRect keyboard = CGRectIntersection(view.bounds, view.keyboardLayoutGuide.layoutFrame);
+    if (CGRectIsEmpty(keyboard) || keyboard.size.height <= view.safeAreaInsets.bottom + 1) return 0;
+    return CGRectGetMaxY(view.bounds) - CGRectGetMinY(keyboard);
+}
+
 void mole_prepare_rail(UIView *parent) {
     MoleSurround *surround = [[MoleSurround alloc] initWithFrame:parent.bounds];
     surround.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -121,7 +129,7 @@ void mole_update_rail(UIView *parent, CGRect frame, CGRect game, bool hidden) {
     rail.hidden = hidden;
     if (hidden) return;
     rail.frame = CGRectInset(frame,-4,-5);
-    rail.layer.cornerRadius = rail.frame.size.width / 2;
+    rail.layer.cornerRadius = MIN(rail.frame.size.width,rail.frame.size.height) / 2;
 }
 
 // 系统密码管理器需要同时可见、带语义的原生 UITextField。只在确认填写时读取文本。

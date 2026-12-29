@@ -5,7 +5,8 @@
 //!   在 17 Pro Max 上仍压住游戏左下角约 90pt,正好挡住摩尔庄园底部工具栏;
 //! - 折叠屏展开 / iPad(比舞台更"方"):左右没有黑边了,手柄整个压在游戏上。
 //!
-//! 新规则(配合 core 在移动端把舞台对齐设为贴顶,见 `apply_mole_settings`):
+//! Duo 横屏官服优先让原舞台按全宽等比显示，顶部放设置与手柄入口。下面是回退布局。
+//! 规则(配合 core 在移动端把舞台对齐设为贴顶,见 `apply_mole_settings`):
 //! - **底栏模式**:屏幕比舞台更方时,游戏贴顶,上下余量合成底部一整条。底栏够高放两行
 //!   就用键盘式倒 T(↑ 在上,← ↓ → 在下);只够一行就排成一行 ← ↑ ↓ →。空格和切换钮在右侧。
 //!   代表设备:iPhone Duo 内屏(1.42)/外屏(1.46)、小米 18 Fold 内屏(1.41)、iPad。
@@ -775,4 +776,83 @@ fn ordinary_wide_phones_keep_existing_layout() {
     };
     let phone = phone_screen(844., 390., safe, false, None, 40.).unwrap();
     assert!(expanded_view(phone, 390., safe).is_none());
+}
+
+/// 展开时把 960×560 的可玩区按屏幕宽度等比排版，剩下的高度交给场景背景和菜单。
+pub fn fullscreen_view(w: f64, h: f64, safe: Insets) -> Option<(Rect, [f64; 4])> {
+    let scale = w / 960.;
+    let extra = h / scale - 560.;
+    if w <= h || !(56.0..=320.0).contains(&extra) {
+        return None;
+    }
+    let top = (extra * 0.43).round();
+    let bottom = extra - top;
+    let gesture = (safe.bottom / scale).min(bottom * 0.70);
+    let camera = ((safe.left - safe.right) / scale).clamp(-180., 180.);
+    Some((
+        Rect::new(0., top * scale, w, 560. * scale),
+        [top, bottom, gesture, camera],
+    ))
+}
+
+#[test]
+fn fullscreen_keeps_world_scale_for_both_camera_sides() {
+    for (w, h, left, right) in [
+        (678., 466., 84., 0.),
+        (951., 669., 0., 84.),
+        (951., 669., 0., 0.),
+    ] {
+        let safe = Insets {
+            left,
+            right,
+            top: 0.,
+            bottom: 34.,
+        };
+        let (r, [top, bottom, gesture, camera]) = fullscreen_view(w, h, safe).unwrap();
+        assert_eq!((r.x, r.right()), (0., w));
+        let top_bar = top_controls(w, h, safe, r);
+        assert_eq!(top_bar.pad.game, r);
+        assert_eq!(top_bar.pad.mode, Mode::Overlay);
+        assert_eq!(top_bar.settings.y, top_bar.pad.toggle.y);
+        assert!(top_bar.settings.x >= left && top_bar.pad.toggle.right() < w - right);
+        assert!(!top_bar.settings.overlaps(&top_bar.pad.toggle));
+        for key in [
+            top_bar.pad.up,
+            top_bar.pad.down,
+            top_bar.pad.left,
+            top_bar.pad.right,
+            top_bar.pad.space,
+        ] {
+            assert!(key.x >= left && key.right() <= w - right);
+            assert!(key.y >= top_bar.settings.bottom() && key.bottom() <= h - safe.bottom);
+        }
+        assert!((r.h * 960. - w * 560.).abs() < 1e-6);
+        assert!((r.bottom() + bottom * w / 960. - h).abs() < 1e-6);
+        assert!(top > 0. && bottom > gesture && gesture > 0.);
+        assert!((camera * w / 960. - (left - right)).abs() < 1e-6);
+        assert!(fullscreen_view(h, w, safe).is_none());
+    }
+}
+
+pub fn top_controls(w: f64, h: f64, safe: Insets, game: Rect) -> PhoneLayout {
+    let x = safe.left.max(14.) + 6.;
+    let y = safe.top + 6.;
+    let settings = Rect::new(x, y, 44., 44.);
+    let b = (h * 0.103).clamp(44., 58.);
+    let bottom = h - safe.bottom - 52.;
+    let left = safe.left.max(14.);
+    PhoneLayout {
+        dock: true,
+        settings,
+        pad: PadLayout {
+            mode: Mode::Overlay,
+            game,
+            toggle: Rect::new(settings.right() + 3., y, 49., 44.),
+            up: Rect::new(left + b, bottom - 3. * b, b, b),
+            down: Rect::new(left + b, bottom - b, b, b),
+            left: Rect::new(left, bottom - 2. * b, b, b),
+            right: Rect::new(left + 2. * b, bottom - 2. * b, b, b),
+            space: Rect::new(w - safe.right.max(14.) - 2. * b, bottom - b, 2. * b, b),
+        },
+    }
 }

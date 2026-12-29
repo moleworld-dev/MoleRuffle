@@ -222,6 +222,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_MOBILE_GC",
     "MOLE_RIGHT_RAIL",
     "MOLE_SWF_HUD",
+    "MOLE_FULLSCREEN",
     "MOLE_IOS_AUTOFILL",
     "MOLE_IOS_HUD",
     "MOLE_PAD_OPEN",

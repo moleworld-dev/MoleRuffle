@@ -1,4 +1,4 @@
-//! iOS 屏幕虚拟手柄:左下方向键(↑↓←→)+ 右下空格 + 右下角常驻"⌨"切换钮。
+//! iOS 屏幕虚拟手柄:左下方向键(↑↓←→)+ 右下空格 + 切换钮，Duo 横屏时入口在顶部。
 //!
 //! 摩尔庄园靠方向键走路、空格交互。iOS 真机无实体键盘,故叠一层原生 UILabel 按钮。
 //! 复用 `ios_textbar` 同法:**非交互**叠层(userInteractionEnabled=false,触摸穿透回 winit),
@@ -15,6 +15,7 @@ use crate::keymap::GamepadKey;
 use crate::pad_layout;
 
 unsafe extern "C" {
+    fn mole_keyboard_overlap(panel: *const UIView) -> f64;
     fn mole_take_layout_change(panel: *const UIView) -> bool;
     fn mole_corner_radius(parent: *const UIView) -> f64;
     fn mole_status_region(parent: *const UIView) -> CGRect;
@@ -51,6 +52,7 @@ struct Btn {
 pub struct GamePad {
     /// 方向键 + 空格面板(整体显隐)。
     phone: bool,
+    keyboard: f64,
     panel: Retained<UIView>,
     /// 切换钮(常驻显示)。
     _toggle: Retained<UILabel>,
@@ -150,6 +152,7 @@ impl GamePad {
             settings_rect: None,
             stage: None,
             hud: None,
+            keyboard: 0.,
             rail_frame: None,
             panel,
             _toggle: toggle.clone(),
@@ -175,7 +178,14 @@ impl GamePad {
         force_overlay: bool,
         opacity: f64,
     ) -> pad_layout::Mode {
+        let layers = self.phone
+            && std::env::var("MOLE_SWF_HUD").as_deref() != Ok("0")
+            && moleruffle_core::server::selected().id == moleruffle_core::server::OFFICIAL.id;
+        let full = (layers && std::env::var("MOLE_FULLSCREEN").as_deref() != Ok("0"))
+            .then(|| pad_layout::fullscreen_view(screen_w, screen_h, safe))
+            .flatten();
         let rail = (self.phone
+            && full.is_none()
             && !force_overlay
             && std::env::var("MOLE_RIGHT_RAIL").as_deref() != Ok("0"))
         .then(|| {
@@ -199,21 +209,24 @@ impl GamePad {
             )
         })
         .flatten();
-        let layered = rail.filter(|r| {
-            r.dock
-                && std::env::var("MOLE_SWF_HUD").as_deref() != Ok("0")
-                && moleruffle_core::server::selected().id == "official"
-        });
+        let layered = rail.filter(|r| r.dock && layers);
         self.visible = self
             .preference
             .unwrap_or(layered.is_none() && rail.is_some_and(|r| r.dock));
         self.panel.setHidden(!self.visible);
+        let rail = if let Some((game, _)) = full {
+            Some(pad_layout::top_controls(screen_w, screen_h, safe, game))
+        } else {
+            rail
+        };
         let l = rail
             .map(|r| r.pad)
             .unwrap_or_else(|| pad_layout::compute_with(screen_w, screen_h, safe, force_overlay));
-        let view = layered
-            .filter(|_| !self.visible)
-            .and_then(|r| pad_layout::expanded_view(r, screen_h, safe));
+        let view = full.or_else(|| {
+            layered
+                .filter(|_| !self.visible)
+                .and_then(|r| pad_layout::expanded_view(r, screen_h, safe))
+        });
         self.hud = view.map(|v| v.1);
         self.game_frame = to_cg(view.map_or(l.game, |(g, _)| {
             pad_layout::Rect::new(0., 0., g.w, screen_h)
@@ -238,7 +251,7 @@ impl GamePad {
             to_cg(pad_layout::Rect::new(
                 first.x,
                 first.y,
-                first.w,
+                last.right() - first.x,
                 last.bottom() - first.y,
             ))
         });
@@ -256,7 +269,7 @@ impl GamePad {
             unsafe {
                 let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![&**label, layer];
                 let radius = if rail.is_some() {
-                    l.toggle.w / 2.0
+                    l.toggle.h.min(l.toggle.w) / 2.0
                 } else {
                     12.0
                 };
@@ -264,6 +277,14 @@ impl GamePad {
             }
         }
         self.show_pressed(&[]);
+        unsafe {
+            self.settings
+                .setFont(Some(&UIFont::boldSystemFontOfSize(if full.is_some() {
+                    22.
+                } else {
+                    28.
+                })));
+        }
         self.settings.setHidden(rail.is_none());
         self.settings_rect = rail.map(|r| {
             self.settings.setFrame(to_cg(r.settings));
@@ -367,6 +388,20 @@ impl GamePad {
                 )
             };
         }
+    }
+
+    pub fn keyboard_change(&mut self) -> Option<f64> {
+        let overlap = if self.hud.is_some() && self.game_frame.size.width > 0. {
+            (unsafe { mole_keyboard_overlap(&*self.panel) } * 960. / self.game_frame.size.width)
+                .round()
+        } else {
+            0.
+        };
+        if overlap == self.keyboard {
+            return None;
+        }
+        self.keyboard = overlap;
+        Some(overlap)
     }
 
     pub fn take_layout_change(&self) -> bool {
