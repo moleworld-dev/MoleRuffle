@@ -734,6 +734,17 @@ impl MoleUiBackend {
             return false;
         };
         drop(guard);
+        // 仍有未列入名单的拉丁字体（例如 Arial Black）。只在注册时查一次
+        // cmap，使用集合中实际选中的字面。保留不提供普通拉丁文本的符号字体。
+        if mole_cjk_device_fonts() {
+            let Ok(face) = ttf_parser::Face::parse(data.as_ref().as_ref(), index) else {
+                return false;
+            };
+            let has = |ch| face.glyph_index(ch).is_some_and(|id| id.0 != 0);
+            if "AaZz09".chars().all(has) && !"地图拉姆好友".chars().any(has) {
+                return false;
+            }
+        }
         register(FontDefinition::FontFile {
             name: query.name.clone(),
             is_bold: query.is_bold,

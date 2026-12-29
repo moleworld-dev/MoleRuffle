@@ -17,6 +17,9 @@ fn map_pet_and_friend_prompts_have_glyphs() {
         ("Trebuchet MS", false, false),
         ("Arial Narrow", true, false),
         ("Calibri", false, false),
+        ("Arial Black", false, false),
+        ("Comic Sans MS", true, false),
+        ("Impact", false, false),
     ] {
         let query = FontQuery::new(FontType::Device, name.to_owned(), bold, italic);
         let mut seen = false;
@@ -33,7 +36,7 @@ fn map_pet_and_friend_prompts_have_glyphs() {
             };
             assert_eq!((actual.as_str(), is_bold, is_italic), (name, bold, italic));
             let face = FontFace::new(data, index).unwrap();
-            for ch in "地图游戏任务拉姆物品申请好友NPC...".chars() {
+            for ch in "地图游戏任务拉姆物品申请好友洛克城堡大厅接受拒绝NPC…...".chars() {
                 assert!(face.get_glyph(ch).is_some(), "{name} 缺少 {ch}");
             }
             seen = true;

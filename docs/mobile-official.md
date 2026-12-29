@@ -120,3 +120,9 @@ iOS 27.1 Duo 模拟器，678 × 466 点，渲染比例 80%。在同一官服进�
 ### 问题 #2 的设备字体补测
 
 在 macOS 上把设备字体测试从四组扩展到九组。改前精确匹配 Helvetica Neue 后，“地”字查询失败。将 Helvetica Neue、Arial Narrow、Segoe UI、Trebuchet MS、Calibri 加入客户端现有的拉丁字体回退名单后，九组均能通过 Ruffle 解析并绘制测试字符。设置 MOLE_CJK_DEVICE_FONTS=0 后再跑，原先的缺字用例失败。命令为 `cargo test --locked -p moleruffle-core --test device_text`。本机没有安装的字体会走未命中回退，所以这个测试不能替代 Windows 上的实际面板复测。嵌入字体和其他引擎宿主不变。
+
+### 未列入字体名单的拉丁字体
+
+在 macOS 上使用真实字体注册入口重现了 Arial Black 请求缺少“地”。仅列出已知拉丁字体无法覆盖全部系统字体。现有名单继续用于跳过已知无中文的字面。对其他匹配项，在注册时用 ttf-parser 检查所选字面的字符映射，只在它同时含常规拉丁字母与数字、且“地图拉姆好友”均无字形时放弃这次匹配。未命中后沿用原来的系统中文字体及内置字体回退。符号字体没有常规字母数字时不触发这条规则，嵌入字体不受影响。
+
+用 `cargo test --locked -p moleruffle-core --test device_text` 核对 12 组请求，并加入洛克、城堡大厅、接受、拒绝和省略号。开启时通过，设置 `MOLE_CJK_DEVICE_FONTS=0` 后由 Times New Roman 重新触发缺字。该测试只覆盖请求的设备字体有无字形，没有确认 Windows 报告所用的具体字面，也不能证明文本宽度、好友申请和小游戏返回都已正常。
