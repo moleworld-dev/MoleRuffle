@@ -35,6 +35,8 @@ fn play(name: &str, frames: usize) -> Vec<String> {
     let events = Events::default();
     let player = PlayerBuilder::new()
         .with_scene_library_gc(true)
+        .with_mole_scene_lifetime(name == "ReplaceViews.swf")
+        .with_mole_panel_lifetime(std::env::var("MOLE_PANEL_LIFETIME").as_deref() != Ok("0"))
         .with_deferred_script_goto(std::env::var("MOLE_DEFER_GOTO").as_deref() != Ok("0"))
         .with_detached_loader_info(std::env::var("MOLE_DETACHED_LOADER_INFO").as_deref() != Ok("0"))
         .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
@@ -123,4 +125,12 @@ fn detached_first_frame() {
 #[test]
 fn nested_goto_waits_for_running_script() {
     assert_eq!(play("NestedGoto.swf", 5), ["during=2", "after=1"]);
+}
+
+#[test]
+fn replacing_views_keeps_current_and_unrelated_callbacks() {
+    assert_eq!(
+        play("ReplaceViews.swf", 60),
+        ["keys=2 other=true current=true", "identyCredit", "other", "doTask550"]
+    );
 }

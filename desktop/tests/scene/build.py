@@ -10,7 +10,8 @@ jar = root.parent / "ruffle-fork/tools/asc/asc.jar"
 abc = max(root.glob("target/*/build/ruffle_core-*/out/playerglobal_import.abc"),
           key=lambda file: file.stat().st_mtime)
 with tempfile.TemporaryDirectory() as temp:
-    for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy", "Detached", "DetachedChild", "NestedGoto"):
+    for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy", "Detached", "DetachedChild", "NestedGoto",
+                 "Map_10015", "BagViewPanel", "ReplaceViews"):
         source = Path(temp, name + ".as")
         source.write_bytes((here / source.name).read_bytes())
         subprocess.run(["java", "-XX:ActiveProcessorCount=1", "-classpath", jar,
