@@ -213,6 +213,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_IOS_HUD",
     "MOLE_PAD_OPEN",
     "MOLE_BITMAP_GC",
+    "MOLE_CACHE_GC",
     "MOLE_SCENE_GC",
     "MOLE_SHARE_LIBRARY_BITMAPS",
     "MOLE_IDLE_MESH_GC",
@@ -277,18 +278,24 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
         Ok("1") => true,
         _ => cfg!(any(target_os = "ios", target_os = "android")),
     };
+    let cache_gc = match std::env::var("MOLE_CACHE_GC").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => cfg!(target_os = "ios"),
+    };
     let bitmap_gc = match std::env::var("MOLE_BITMAP_GC").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
         _ => cfg!(any(target_os = "ios", target_os = "android")),
     };
-    tracing::info!("独立场景库回收 {scene_gc}，动态位图增量回收 {bitmap_gc}，共享库位图 {share_bitmaps}，闲置网格回收 {idle_mesh_gc}");
+    tracing::info!("缓存纹理增量回收 {cache_gc}，独立场景库回收 {scene_gc}，动态位图增量回收 {bitmap_gc}，共享库位图 {share_bitmaps}，闲置网格回收 {idle_mesh_gc}");
     builder
         .with_scene_library_gc(scene_gc)
         .with_shared_library_bitmaps(share_bitmaps)
         .with_idle_mesh_gc(idle_mesh_gc)
         .with_detached_loader_info(detached_info)
         .with_bitmap_rows(std::env::var("MOLE_BITMAP_ROWS").as_deref() != Ok("0"))
+        .with_cache_gc(cache_gc)
         .with_bitmap_gc(bitmap_gc)
         .with_loader_unload_events(std::env::var("MOLE_LOADER_UNLOAD").as_deref() != Ok("0"))
         .with_autoplay(true)
