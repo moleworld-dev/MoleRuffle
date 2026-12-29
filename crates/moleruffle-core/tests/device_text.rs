@@ -12,6 +12,11 @@ fn map_pet_and_friend_prompts_have_glyphs() {
         ("Arial", true, false),
         ("Tahoma", false, true),
         ("Microsoft YaHei", false, false),
+        ("Helvetica Neue", false, false),
+        ("Segoe UI", false, false),
+        ("Trebuchet MS", false, false),
+        ("Arial Narrow", true, false),
+        ("Calibri", false, false),
     ] {
         let query = FontQuery::new(FontType::Device, name.to_owned(), bold, italic);
         let mut seen = false;
