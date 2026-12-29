@@ -32,20 +32,22 @@ pub enum TextAction {
     Copy,
     Cut,
     SelectAll,
+    Done,
 }
 
-const LABELS: [(TextAction, &str); 3] = [
+const LABELS: [(TextAction, &str); 4] = [
     (TextAction::Copy, "复制"),
     (TextAction::Cut, "剪切"),
     (TextAction::SelectAll, "全选"),
+    (TextAction::Done, "收起"),
 ];
 
-// 布局常量(逻辑点)。slot 0 = UIPasteControl(粘贴),slot 1..3 = 三个 label。
+// 布局常量(逻辑点)。slot 0 = UIPasteControl(粘贴),slot 1..4 = 四个 label。
 const BTN_W: f64 = 80.0;
-const BTN_H: f64 = 42.0;
+const BTN_H: f64 = 44.0;
 const GAP: f64 = 6.0;
 const TOP: f64 = 12.0;
-const SLOTS: f64 = 4.0;
+const SLOTS: f64 = 5.0;
 
 fn bar_width() -> f64 {
     SLOTS * BTN_W + (SLOTS - 1.0) * GAP
@@ -204,7 +206,7 @@ impl TextBar {
     pub fn layout(&mut self, screen_w_logical: f64, scale: f64) {
         let bw = bar_width();
         let x0 = ((screen_w_logical - bw) / 2.0).max(8.0);
-        // 容器铺整条;label 在容器内 local 坐标(slot 1..3)
+        // 容器铺整条;label 在容器内 local 坐标(slot 1..4)
         self.container.setFrame(CGRect {
             origin: CGPoint { x: x0, y: TOP },
             size: CGSize { width: bw, height: BTN_H },

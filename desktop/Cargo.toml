@@ -80,3 +80,6 @@ paranoid-android = "0.2"
 jni = "0.21"
 ndk = "0.9"
 ndk-context = "0.1"
+
+[build-dependencies]
+cc = "1.2"

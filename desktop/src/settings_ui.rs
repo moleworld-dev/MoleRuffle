@@ -53,6 +53,8 @@ pub struct SettingsUi {
     state: egui_winit::State,
     shared: Arc<Mutex<Shared>>,
     pub open: bool,
+    #[cfg(target_os = "ios")]
+    saved_login: bool,
     tab: Tab,
     /// 界面上正在编辑的值(未保存)。
     values: BTreeMap<String, String>,
@@ -79,6 +81,8 @@ pub struct SettingsUi {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Confirm {
     ClearSaves,
+    #[cfg(target_os = "ios")]
+    ForgetLogin,
     ClearCache,
     Defaults,
 }
@@ -112,6 +116,8 @@ impl SettingsUi {
             state,
             shared: Arc::default(),
             // 调试:MOLE_SETTINGS_OPEN=1 启动即打开设置面板(截图验证界面用)。
+            #[cfg(target_os = "ios")]
+            saved_login: crate::ios_login::saved(),
             open: std::env::var("MOLE_SETTINGS_OPEN").as_deref() == Ok("1"),
             tab: Tab::Server,
             values: current.clone(),
@@ -286,6 +292,8 @@ impl SettingsUi {
 
     pub(crate) fn set_open(&mut self, open: bool) {
         if open && !self.open {
+            #[cfg(target_os = "ios")]
+            { self.saved_login = crate::ios_login::saved(); }
             // 每次打开都从磁盘上的设置重新读,避免显示过期的值。
             let saved = settings::load();
             for spec in settings::SPECS {
@@ -416,6 +424,33 @@ impl SettingsUi {
                 .weak(),
         );
         ui.add_space(12.0);
+        #[cfg(target_os = "ios")]
+        if self.server_id == "official" && mole::server::selected().id == "official" {
+            ui.separator();
+            ui.strong("官服快速登录 · mole.61.com");
+            ui.label("在登录框中打开“在此机记住密码”。下次选择“快速填入”，确认后再登录。");
+            if self.saved_login {
+                let mut prefill = crate::ios_login::prefill();
+                if ui.checkbox(&mut prefill, "打开官服登录框时预填本机账号和密码").changed() {
+                    crate::ios_login::set_prefill(prefill);
+                }
+                ui.weak("只在原生表单中预填，仍需确认填入和登录。");
+                if ui.button("移除本机钥匙串中的官服账号和密码").clicked() {
+                    self.confirm = Some(Confirm::ForgetLogin);
+                }
+                self.confirm_row(ui, Confirm::ForgetLogin, "仅移除此机保存的官服登录信息，确定吗？", |me| {
+                    if crate::ios_login::forget() {
+                        me.saved_login = false;
+                        me.toast("已移除");
+                    } else {
+                        me.toast("移除失败");
+                    }
+                });
+            } else {
+                ui.label("本机尚未保存官服密码");
+            }
+            ui.separator();
+        }
         if ui.button("清除当前服务器的登录存档(换号用)").clicked() {
             self.confirm = Some(Confirm::ClearSaves);
         }

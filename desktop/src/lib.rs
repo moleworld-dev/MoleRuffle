@@ -46,6 +46,8 @@ mod ios_debug_hud;
 #[cfg(target_os = "ios")]
 mod ios_gamepad;
 #[cfg(target_os = "ios")]
+mod ios_login;
+#[cfg(target_os = "ios")]
 mod ios_scene;
 /// iOS 纯触摸复制/粘贴工具条(原生 UIView 叠层)。
 #[cfg(target_os = "ios")]
@@ -130,6 +132,8 @@ struct App {
     /// 主 SWF 加载失败后的退避重试。见 mole::ROOT_LOAD_FAILED。
     root_retry: mole::RootMovieRetry,
     kbd_on: bool,
+    #[cfg(target_os = "ios")]
+    native_login: bool,
     /// iOS 纯触摸复制/粘贴工具条(文本框聚焦时显示)。
     #[cfg(target_os = "ios")]
     textbar: Option<ios_textbar::TextBar>,
@@ -392,6 +396,8 @@ impl App {
             kbd: None,
             root_retry: mole::RootMovieRetry::default(),
             kbd_on: false,
+            #[cfg(target_os = "ios")]
+            native_login: false,
             #[cfg(target_os = "ios")]
             textbar: None,
             render_api: String::from("?"),
@@ -910,7 +916,7 @@ impl App {
             }
             self.with_player(|p| p.set_stage_content_rect(rect));
             tracing::info!(
-                "叠层重排:{sw:.0}x{sh:.0}pt 安全区 左{:.0}右{:.0}下{:.0} → 手柄{mode:?}",
+                "叠层重排:{sw:.0}x{sh:.0}pt 安全区 左{:.0}右{:.0}下{:.0} → 手柄{mode:?} 取景{rect:?}",
                 safe.left,
                 safe.right,
                 safe.bottom
@@ -1018,6 +1024,9 @@ impl App {
                     .map(keymap::gamepad_key_descriptor),
             );
             self.gamepad_touches.clear();
+            if let Some(gp) = &self.gamepad {
+                gp.show_pressed(&[]);
+            }
         }
         if keys.is_empty() {
             return;
@@ -1054,6 +1063,9 @@ impl App {
         let downs: Vec<_> = after.iter().filter(|k| !before.contains(k)).copied().collect();
         if ups.is_empty() && downs.is_empty() {
             return;
+        }
+        if let Some(gp) = &self.gamepad {
+            gp.show_pressed(&after);
         }
         self.with_player(|p| {
             for k in ups {
@@ -1332,6 +1344,7 @@ impl ApplicationHandler<UserEvent> for App {
         // iOS:创建纯触摸复制/粘贴工具条(挂到 UIView,初始隐藏)+ 可选调试面板
         #[cfg(target_os = "ios")]
         {
+            self.gamepad = ios_gamepad::GamePad::new(&window);
             self.textbar = ios_textbar::TextBar::new(&window);
             if self.textbar.is_some() {
                 tracing::info!("iOS 文本工具条已创建");
@@ -1347,13 +1360,6 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // Phase 2-A 实验:开启定期逐出,观测真实 footprint 是否随常驻回落。
             ruffle_render::evict::set_evict(IOS_EVICT_EXPERIMENT);
-            // 屏幕虚拟手柄(方向键+空格+切换钮),初始隐藏面板、切换钮常驻。
-            self.gamepad = ios_gamepad::GamePad::new(&window);
-            if std::env::var("MOLE_PAD_OPEN").as_deref() == Ok("1")
-                && let Some(pad) = &mut self.gamepad
-            {
-                pad.toggle();
-            }
             if self.gamepad.is_some() {
                 tracing::info!("iOS 虚拟手柄已创建");
             } else {
@@ -1447,6 +1453,11 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         enter_runtime!(self);
+        #[cfg(target_os = "ios")]
+        if self.native_login && matches!(event, WindowEvent::KeyboardInput { .. }
+            | WindowEvent::Ime(_) | WindowEvent::Touch(_)) {
+            return;
+        }
         // 设置浮层先看:被它吃掉的输入不再交给游戏。
         #[cfg(not(target_os = "android"))]
         if let (Some(ui), Some(w)) = (self.settings_ui.as_mut(), self.window.clone()) {
@@ -1558,6 +1569,15 @@ impl ApplicationHandler<UserEvent> for App {
                             use ios_textbar::TextAction;
                             use ruffle_core::events::TextControlCode;
                             let (code, name) = match action {
+                                TextAction::Done => {
+                                    self.with_player(|p| p.mutate_with_update_context(|ctx| {
+                                        let tracker = ctx.focus_tracker;
+                                        tracker.reset_focus(ctx);
+                                    }));
+                                    if let Some(w) = &self.window { w.set_ime_allowed(false); }
+                                    self.gamepad_touches.insert(id, GamepadTouch::Swallow);
+                                    return;
+                                }
                                 TextAction::Copy => (TextControlCode::Copy, "复制"),
                                 TextAction::Cut => (TextControlCode::Cut, "剪切"),
                                 TextAction::SelectAll => (TextControlCode::SelectAll, "全选"),
@@ -1782,6 +1802,11 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         enter_runtime!(self);
+        #[cfg(target_os = "ios")]
+        if self.gamepad.as_ref().is_some_and(|gp| gp.take_layout_change()) {
+            self.relayout_overlays();
+            self.settings_ui_dirty = true;
+        }
         if self.last_mem_breakdown.elapsed() >= Duration::from_secs(10) {
             self.last_mem_breakdown = Instant::now();
             self.log_mem_breakdown();
@@ -1798,9 +1823,27 @@ impl ApplicationHandler<UserEvent> for App {
                 );
             });
         }
+        #[cfg(target_os = "ios")]
+        if let (Some(window), Some(kbd)) = (&self.window, &self.kbd) {
+            let focused = kbd.load(Ordering::Relaxed);
+            if self.native_login {
+                self.native_login = ios_login::poll(window, focused, |input| {
+                    self.with_player(|p| p.mole_login_finish(input)).unwrap_or(false)
+                });
+            } else if focused && !self.kbd_on
+                && mole::server::selected().id == "official"
+                && std::env::var("MOLE_IOS_AUTOFILL").as_deref() != Ok("0")
+                && let Some((user, pass)) = self.with_player(|p| p.mole_login_focus()).flatten()
+            {
+                self.native_login = ios_login::open(window, user, pass);
+                tracing::info!("官服原生登录表单显示 {}", self.native_login);
+            }
+        }
         // 软键盘 + iOS 文本工具条按需开关:Flash 文本框聚焦→标志 true→弹软键盘+显示工具条;失焦→收起。
         if let Some(kbd) = &self.kbd {
             let want = kbd.load(Ordering::Relaxed);
+            #[cfg(target_os = "ios")]
+            let want = want && !self.native_login;
             if want != self.kbd_on {
                 self.kbd_on = want;
                 if let Some(w) = &self.window {

@@ -210,6 +210,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_BITMAP_ROWS",
     "MOLE_MOBILE_POOL",
     "MOLE_RIGHT_RAIL",
+    "MOLE_IOS_AUTOFILL",
     "MOLE_IOS_HUD",
     "MOLE_PAD_OPEN",
     "MOLE_BITMAP_GC",

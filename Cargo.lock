@@ -2649,6 +2649,7 @@ dependencies = [
  "android_logger",
  "anyhow",
  "async-task",
+ "cc",
  "cpal",
  "dirs",
  "egui",

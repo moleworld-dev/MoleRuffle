@@ -403,52 +403,174 @@ mod tests {
     }
 }
 
-
 /// 右侧常驻设置与手柄，移动和动作键只在手柄打开时出现。
 #[derive(Debug, Clone, Copy)]
 pub struct PhoneLayout {
     pub pad: PadLayout,
     pub settings: Rect,
+    pub dock: bool,
 }
 
-pub fn phone(w: f64, h: f64, safe: Insets, visible: bool) -> Option<PhoneLayout> {
+#[cfg(test)]
+fn phone(w: f64, h: f64, safe: Insets, visible: bool) -> Option<PhoneLayout> {
+    phone_with_status(w, h, safe, visible, None)
+}
+
+/// 将系统侧栏与游戏操作栏合并，避免把同一块空间扣两次。
+/// 左上角留出屏幕圆角内接矩形的最小边距，保护贴边的 SWF 标志。
+pub fn phone_screen(
+    w: f64,
+    h: f64,
+    mut safe: Insets,
+    visible: bool,
+    mut status: Option<Rect>,
+    radius: f64,
+) -> Option<PhoneLayout> {
+    let compact = w > h && w / h < 1.6;
+    let mut inset = 0.0;
+    if compact && safe.left < 20.0 {
+        // 仅当右侧留白足以容纳整组按钮时才复用，系统项及其交互边距仍需避开。
+        if safe.right >= 68.0 && safe.right <= 0.2 * w {
+            let edge = w - safe.right;
+            let existing = status.unwrap_or(Rect::new(edge, 0.0, safe.right, 162.0));
+            if existing.bottom() + 140.0 < h - safe.bottom {
+                let x = existing.x.min(edge);
+                status = Some(Rect::new(x, 0.0, w - x, existing.bottom()));
+                safe.right = 0.0;
+            }
+        }
+        inset = (radius * (1.0 - std::f64::consts::FRAC_1_SQRT_2)).ceil();
+        safe.left = safe.left.max(inset);
+    }
+    phone_layout(w, h, safe, visible, status, inset)
+}
+
+#[cfg(test)]
+fn phone_with_status(
+    w: f64,
+    h: f64,
+    safe: Insets,
+    visible: bool,
+    status: Option<Rect>,
+) -> Option<PhoneLayout> {
+    phone_layout(w, h, safe, visible, status, 0.0)
+}
+
+fn phone_layout(
+    w: f64,
+    h: f64,
+    safe: Insets,
+    visible: bool,
+    status: Option<Rect>,
+    inset: f64,
+) -> Option<PhoneLayout> {
     let aw = w - safe.left - safe.right;
     let ah = h - safe.top - safe.bottom;
     if w <= h || aw < 328.0 || ah < 224.0 {
         return None;
     }
     let side = (ah * 0.115).clamp(MIN_BTN, 56.0);
-    let x = w - safe.right - side - 6.0;
+    // Duo 展开横屏的系统状态条悬在右上角，UIKit 的右侧安全边距仍可能为零。
+    let duo = status.is_some() || (w / h < 1.6 && safe.right < 20.0);
+    let reserved = status.map_or(if duo { 78.0 } else { 0.0 }, |r| w - safe.right - r.x);
+    let rail_w = (side + 12.0).max(reserved);
+    let x = w - safe.right - (rail_w + side) / 2.0;
     let end = h - safe.bottom - 6.0;
     let button = |y| Rect::new(x, y, side, side);
-    let settings = button(safe.top + 6.0);
-    let toggle = button(end - side);
-    let space = button(toggle.y - 10.0 - side);
-    let size = ((ah - (x - safe.left - 6.0) / STAGE_ASPECT - 18.0) * 0.5).clamp(MIN_BTN, MAX_BTN);
-    let y = end - 2.0 * size - GAP;
-    let first = safe.left + 8.0;
+    let content_w = aw - rail_w;
+    let top = if duo { inset } else { safe.top.max(inset) };
+    // 仅在原画面下方已有足够空间时启用底部操作区。切换手柄不改变舞台坐标。
+    let spare = end - top - content_w / STAGE_ASPECT;
+    let dock = spare >= MIN_BTN + 6.0 && content_w >= 360.0;
+    let two_rows = !dock || spare >= 2.0 * MIN_BTN + GAP + 6.0;
+    let group_h = if visible && !dock {
+        3.0 * side + 16.0
+    } else {
+        2.0 * side + 8.0
+    };
+    let first_y = safe
+        .top
+        .max(status.map_or(if duo { 168.0 } else { 0.0 }, |r| r.bottom() + 6.0));
+    if status.is_some() && first_y + group_h > end {
+        // 系统元素占满右侧时将整条操作栏内移。
+        return phone_layout(
+            w,
+            h,
+            Insets {
+                right: safe.right + reserved,
+                ..safe
+            },
+            visible,
+            None,
+            inset,
+        );
+    }
+    let start = (safe.top + (ah - group_h) * 0.5)
+        .max(first_y)
+        .min(end - group_h);
+    let settings = button(start);
+    let toggle = button(start + side + 8.0);
+    let size = if two_rows {
+        (spare - GAP - 6.0) / 2.0
+    } else {
+        spare - 6.0
+    }
+    .clamp(MIN_BTN, MAX_BTN);
+    let rows_h = if two_rows { 2.0 * size + GAP } else { size };
+    let y = end
+        - rows_h
+        - if dock {
+            (spare - rows_h - 6.0) * 0.5
+        } else {
+            0.0
+        };
+    let first = safe.left
+        + if dock {
+            (content_w * 0.05).min(40.0)
+        } else {
+            8.0
+        };
     let step = size + GAP;
-    let row = |slot: f64| Rect::new(first + step * slot, y + step, size, size);
-    let content_h = if visible { y - safe.top - 6.0 } else { ah };
-    let content_w = x - safe.left - 6.0;
+    let row = |slot: f64| Rect::new(first + step * slot, y + rows_h - size, size, size);
+    let space = if dock {
+        let width = (content_w * 0.23).clamp(88.0, 180.0);
+        Rect::new(
+            w - safe.right - (first - safe.left) - width,
+            y + (rows_h - size) * 0.5,
+            width,
+            size,
+        )
+    } else {
+        button(start + 2.0 * (side + 8.0))
+    };
+    let content_h = if visible && !dock {
+        y - top - 6.0
+    } else {
+        h - top - safe.bottom
+    };
     let gw = content_w.min(content_h * STAGE_ASPECT);
     let gh = gw / STAGE_ASPECT;
     let game = Rect::new(
         safe.left + (content_w - gw) / 2.0,
-        safe.top + (content_h - gh) / 2.0,
+        if dock {
+            top
+        } else {
+            top + ((content_h - gh) * 0.5).max(0.0)
+        },
         gw,
         gh,
     );
     Some(PhoneLayout {
         settings,
+        dock,
         pad: PadLayout {
             mode: Mode::RightRail,
             game,
             toggle,
             space,
             left: row(0.0),
-            down: row(1.0),
-            right: row(2.0),
+            down: row(if two_rows { 1.0 } else { 2.0 }),
+            right: row(if two_rows { 2.0 } else { 3.0 }),
             up: Rect::new(first + step, y, size, size),
         },
     })
@@ -476,6 +598,7 @@ mod rail_tests {
             let l = phone(w, h, safe, true).unwrap();
             let mut all = l.pad.buttons().to_vec();
             all.push(l.settings);
+
             for (i, k) in all.iter().enumerate() {
                 assert!(
                     k.w >= 44.
@@ -497,5 +620,102 @@ mod rail_tests {
             assert!((l.pad.game.w / l.pad.game.h - STAGE_ASPECT).abs() < 1e-8);
             assert_eq!(l.pad.toggle.x, l.settings.x);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn duo_status_and_buttons_do_not_intersect() {
+    // 真机 951 × 669 pt：系统侧边状态区约占右上角 76 × 160 pt。
+    for visible in [false, true] {
+        let r = phone(
+            951.,
+            669.,
+            Insets {
+                bottom: 34.,
+                ..Default::default()
+            },
+            visible,
+        )
+        .unwrap();
+        let status = Rect::new(875., 0., 76., 160.);
+        for button in [r.settings, r.pad.toggle, r.pad.space] {
+            assert!(!button.overlaps(&status), "{button:?}");
+            assert!(!button.overlaps(&r.pad.game));
+        }
+        assert!(!r.pad.game.overlaps(&status));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn duo_keeps_all_four_corners_when_toggling_controls() {
+    let r = phone(
+        951.,
+        669.,
+        Insets {
+            top: 82.,
+            bottom: 34.,
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    let g = r.pad.game;
+    assert!((g.w / g.h - STAGE_ASPECT).abs() < 1e-9);
+    assert_eq!((g.x, g.y), (0., 0.));
+    assert_eq!(
+        g,
+        phone(
+            951.,
+            669.,
+            Insets {
+                top: 82.,
+                bottom: 34.,
+                ..Default::default()
+            },
+            true
+        )
+        .unwrap()
+        .pad
+        .game
+    );
+    assert_eq!(g.right(), 873.);
+    assert!(g.bottom() < 669. - 34.);
+}
+
+#[test]
+fn status_margin_changes_are_respected() {
+    let safe = Insets {
+        top: 82.,
+        bottom: 34.,
+        ..Default::default()
+    };
+    for rect in [
+        Rect::new(840., 0., 111., 289.),
+        Rect::new(862., 0., 89., 530.),
+    ] {
+        let r = phone_with_status(951., 669., safe, true, Some(rect)).unwrap();
+        for item in [r.pad.game, r.pad.toggle, r.settings, r.pad.space] {
+            assert!(!item.overlaps(&rect));
+        }
+    }
+}
+
+#[test]
+fn duo_reuses_rail_and_clears_rounded_corner() {
+    for visible in [false, true] {
+        let safe = Insets {
+            right: 84.,
+            bottom: 34.,
+            ..Default::default()
+        };
+        let r = phone_screen(951., 669., safe, visible, None, 60.).unwrap();
+        let g = r.pad.game;
+        assert_eq!(g.right(), 867.);
+        assert!(g.x >= 18. && g.y >= 18.);
+        assert!(r.settings.x >= g.right() && r.settings.y >= 168.);
+        assert!((g.w / g.h - STAGE_ASPECT).abs() < 1e-8);
+        assert!(r.pad.buttons().iter().all(|b| !b.overlaps(&g)));
     }
 }
