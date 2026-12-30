@@ -14,6 +14,19 @@ package com.view.PeopleView {
     import com.view.MapManageView.TailButtonView;
 
     public class PeopleManageView extends MovieClip {
+        private var replaced:TailButtonView;
+        private var round:int;
+        private function checkLater(e:Event):void {
+            if (++round == 1) {
+                fire();
+                trace("stillAttached=" + replaced.calls);
+                removeChild(replaced);
+            } else {
+                fire();
+                trace("removedLater=" + replaced.calls + "," + _hitBtn.calls);
+                removeEventListener(Event.ENTER_FRAME, checkLater);
+            }
+        }
         private var _hitBtn:TailButtonView;
         public var headTopBtn:TailButtonView;
 
@@ -53,6 +66,9 @@ package com.view.PeopleView {
             install();
             fire();
             trace("attached=" + live.calls);
+            replaced = live;
+            addEventListener("onGoOver", replaced.unrelated);
+            addEventListener(Event.ENTER_FRAME, checkLater);
         }
     }
 }

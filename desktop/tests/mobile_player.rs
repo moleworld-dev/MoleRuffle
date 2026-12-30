@@ -159,6 +159,13 @@ fn repeated_task_xml_keeps_progress_and_distinct_batches() {
 fn replaced_character_buttons_preserve_live_and_unrelated_callbacks() {
     assert_eq!(
         play("PeopleManageView.swf", 4),
-        ["detached=3,3", "retired=4,4", "current=3,3", "attached=6"]
+        [
+            "detached=3,3",
+            "retired=4,4",
+            "current=3,3",
+            "attached=6",
+            "stillAttached=10",
+            "removedLater=11,9"
+        ]
     );
 }
