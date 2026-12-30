@@ -1250,6 +1250,7 @@ impl App {
     fn reclaim_memory(&mut self, reason: &str) {
         let Some(w) = self.window.clone() else { return };
         let before = mole::mem::footprint_mb().unwrap_or(0);
+        mole::cache::clear_hot_maps();
         self.with_player(|p| {
             p.force_gc();
             // 后台不重新配置 Metal 表面，也不重算舞台坐标。由实际尺寸变更触发重排。

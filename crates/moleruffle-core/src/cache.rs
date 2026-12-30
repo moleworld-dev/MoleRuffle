@@ -98,9 +98,94 @@ pub struct CachingNavigator<N> {
     inner: Rc<RefCell<N>>,
     cache_dir: PathBuf,
     empty_icons: Rc<RefCell<EmptyIcons>>,
+    hot_maps: Option<Rc<RefCell<HotMaps>>>,
     /// 预取中的请求:(匹配键, 是否忽略查询串, 已启动的请求)。匹配的下一次 fetch 直接接手,
     /// 见 [`Self::prefetch`]。
     prefetched: RefCell<Vec<(String, bool, Prefetch, std::time::Instant)>>,
+}
+
+/// 仅在当前导航器内保留已展开的公开地图。外层 SWF 的脚本状态、显示列表、
+/// 账号及服务器应答都不在这里。磁盘仍保存压缩原文，退出后自动释放热层。
+#[derive(Default)]
+struct HotMaps {
+    entries: std::collections::VecDeque<(String, usize, Box<[u8]>)>,
+}
+
+// 导航器与设置界面都在播放器线程。只登记弱引用，切服和重登时不会保活旧资源。
+thread_local! {
+    static MAP_CACHES: RefCell<Vec<std::rc::Weak<RefCell<HotMaps>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 设置中清除缓存、主动回收以及系统内存告警时同步释放本线程的展开地图。
+pub fn clear_hot_maps() {
+    MAP_CACHES.with_borrow_mut(|list| {
+        list.retain(|weak| {
+            let Some(hot) = weak.upgrade() else {
+                return false;
+            };
+            hot.borrow_mut().entries.clear();
+            true
+        });
+    });
+}
+
+impl HotMaps {
+    fn register() -> Rc<RefCell<Self>> {
+        let hot = Rc::new(RefCell::new(Self::default()));
+        MAP_CACHES.with_borrow_mut(|list| {
+            list.retain(|entry| entry.strong_count() != 0);
+            list.push(Rc::downgrade(&hot));
+        });
+        hot
+    }
+
+    const LIMIT: usize = 3 * 1024 * 1024;
+
+    fn accepts(url: &Url) -> Option<u32> {
+        if url.host_str() != Some(server::OFFICIAL.host)
+            || !matches!(url.scheme(), "http" | "https")
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || !is_version_token(url.query()?)
+        {
+            return None;
+        }
+        let id = url
+            .path()
+            .strip_prefix("/resource/map/Map_")?
+            .strip_suffix(".swf")?;
+        if id.len() != 5 || !id.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        id.parse().ok()
+    }
+
+    fn get(&mut self, url: &str) -> Option<(usize, Vec<u8>)> {
+        let index = self.entries.iter().position(|(key, ..)| key == url)?;
+        let entry = self.entries.remove(index)?;
+        let response = (entry.1, entry.2.to_vec());
+        self.entries.push_front(entry);
+        Some(response)
+    }
+
+    fn remember(&mut self, url: &str, disk_len: usize, bytes: &[u8]) {
+        if bytes.len() < 12
+            || bytes.len() > 1024 * 1024
+            || !bytes.starts_with(b"FWS")
+            || u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize != bytes.len()
+        {
+            return;
+        }
+        self.entries.retain(|(key, ..)| key != url);
+        let mut used = self.entries.iter().map(|e| e.2.len()).sum::<usize>();
+        while self.entries.len() >= 8 || used + bytes.len() > Self::LIMIT {
+            used -= self.entries.pop_back().unwrap().2.len();
+        }
+        self.entries
+            .push_front((url.to_owned(), disk_len, bytes.into()));
+    }
 }
 
 /// 预取的匹配键:完整网址,或忽略查询串时的"去掉查询串与片段的网址"。
@@ -132,6 +217,8 @@ impl<N> CachingNavigator<N> {
             inner: Rc::new(RefCell::new(inner)),
             cache_dir,
             empty_icons: Default::default(),
+            hot_maps: (std::env::var("MOLE_MAP_HOT").as_deref() == Ok("1"))
+                .then(HotMaps::register),
             prefetched: RefCell::new(Vec::new()),
         }
     }
@@ -680,6 +767,7 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
             .unwrap_or_else(|| url.clone());
         let inner = self.inner.clone();
         let headers = request.headers().clone();
+        let hot_maps = self.hot_maps.clone();
         // 只对冲发往当前游戏服务器的请求(静态资源、配置、root SWF);登录等其它主机的 GET 保持
         // 原来的"失败后顺序重试",不并发重发。
         let on_game_host = abs
@@ -699,6 +787,31 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                 .is_some_and(|u| u.path().eq_ignore_ascii_case("/client.swf"));
         Box::pin(async move {
             // ① 缓存命中:读盘 +(SWF)解压都在后台线程完成,主线程只拿到可直接解析的字节。
+            let map = if cache_path.is_some() && headers.is_empty() {
+                abs.as_ref().and_then(HotMaps::accepts)
+            } else {
+                None
+            };
+            let timer = map.map(|id| (id, std::time::Instant::now()));
+            let trace_map = |source: &str| {
+                if let Some((id, start)) = timer {
+                    tracing::info!(
+                        "[地图读取] 编号 {id} 来源 {source} 耗时 {} 微秒",
+                        start.elapsed().as_micros()
+                    );
+                }
+            };
+            if let Some(hot) = &hot_maps
+                && map.is_some()
+                && let Some((disk_len, bytes)) = hot.borrow_mut().get(&resp_url)
+            {
+                CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+                CACHE_HIT_BYTES.fetch_add(disk_len as u64, Ordering::Relaxed);
+                trace_map("内存");
+                return Ok(
+                    Box::new(CachedResponse::new(resp_url, bytes)) as Box<dyn SuccessResponse>
+                );
+            }
             let path_for_revalidate = cache_path.clone();
             if let Some(path) = cache_path.clone() {
                 let check_url = resp_url.clone();
@@ -733,6 +846,10 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                     }
                     CACHE_HITS.fetch_add(1, Ordering::Relaxed);
                     CACHE_HIT_BYTES.fetch_add(disk_len as u64, Ordering::Relaxed);
+                    if map.is_some() && let Some(hot) = &hot_maps {
+                        hot.borrow_mut().remember(&resp_url, disk_len, &bytes);
+                    }
+                    trace_map("磁盘");
                     tracing::debug!("缓存命中: {resp_url}");
                     if let Some(abs) = abs.as_ref().filter(|u| is_versioned_text(u)) {
                         revalidate(
@@ -1062,6 +1179,10 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                             error: Error::FetchError("后台线程处理资源失败".into()),
                         });
                     };
+                    if map.is_some() && final_url == resp_url && let Some(hot) = &hot_maps {
+                        hot.borrow_mut().remember(&resp_url, n, &bytes);
+                    }
+                    trace_map("网络");
                     CACHE_WRITE_BYTES.fetch_add(n as u64, Ordering::Relaxed);
                     tracing::debug!("缓存写入: {final_url} ({n} 字节)");
                     Ok(Box::new(CachedResponse::new(final_url, bytes)) as Box<dyn SuccessResponse>)
@@ -1572,6 +1693,124 @@ mod hedge_tests {
             },
             dir,
         )
+    }
+
+    #[test]
+    fn 地图热层仅收官服带版本的地图且按最近使用淘汰() {
+        let valid = "http://mole.61.com/resource/map/Map_10003.swf?i123abcd";
+        let accept = |s: &str| HotMaps::accepts(&Url::parse(s).unwrap());
+        assert_eq!(accept(valid), Some(10003));
+        for invalid in [
+            valid.replace("mole.61.com", "example.org"),
+            valid.replace("10003", "1000x"),
+            valid.replace("Map_10003.swf", "Login.swf"),
+            valid.replace("?i123abcd", ""),
+            valid.replace("i123abcd", "id=12345"),
+            format!("{valid}&v=1"),
+            format!("{valid}#fragment"),
+        ] {
+            assert_eq!(accept(&invalid), None);
+        }
+        let mut hot = HotMaps::default();
+        let mut data = vec![0; 1024 * 1024];
+        data[..8].copy_from_slice(b"FWS\x0a\x00\x00\x10\x00");
+        for key in ["a", "b", "c"] {
+            hot.remember(key, 20, &data);
+        }
+        assert_eq!(hot.get("a").unwrap().1, data);
+        hot.remember("d", 20, &data);
+        assert!(hot.get("b").is_none());
+        assert_eq!(hot.entries.len(), 3);
+        data.pop();
+        hot.remember("truncated", 0, &data);
+        assert!(hot.get("truncated").is_none());
+        assert_eq!(hot.entries.len(), 3);
+    }
+
+    #[test]
+    fn 地图热读不依赖磁盘且切换版本必须重新获取() {
+        let first = super::tests::make_cws(&[1; 2048], 10);
+        let second = super::tests::make_cws(&[2; 2048], 10);
+        let mut nav = icon_nav(
+            "map-versions",
+            vec![Script::Bytes(first.clone()), Script::Bytes(second.clone())],
+        );
+        nav.hot_maps = Some(HotMaps::register());
+        let load = |url: &str| {
+            futures::executor::block_on(async {
+                let response = nav.fetch(Request::get(url.to_owned())).await.ok().unwrap();
+                assert_eq!(response.url(), url);
+                response.body().await.unwrap()
+            })
+        };
+        let a = "http://mole.61.com/resource/map/Map_10003.swf?i123abcd";
+        let b = "http://mole.61.com/resource/map/Map_10003.swf?i123abce";
+        let original = cws_to_fws(first);
+        assert_eq!(load(a), original);
+        std::fs::remove_file(nav.cache_path(a)).unwrap();
+        let hit = load(a);
+        let calls = nav.inner.borrow().calls.borrow().len();
+        let changed = load(b);
+        assert_eq!(nav.hot_maps.as_ref().unwrap().borrow().entries.len(), 2);
+        clear_hot_maps();
+        assert!(nav.hot_maps.as_ref().unwrap().borrow().entries.is_empty());
+        std::fs::remove_dir_all(&nav.cache_dir).unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(hit, original);
+        assert_eq!(changed, cws_to_fws(second));
+        assert_eq!(nav.inner.borrow().calls.borrow().len(), 2);
+    }
+
+    #[test]
+    #[ignore = "只读本机模拟器的四份地图缓存，禁止联网"]
+    fn 离线地图热读耗时() {
+        let cache_dir = PathBuf::from(std::env::var_os("MOLE_TEST_MAP_CACHE").unwrap());
+        let nav = CachingNavigator::new(
+            MockNav {
+                scripts: vec![],
+                calls: Default::default(),
+                spawner: None,
+            },
+            cache_dir,
+        );
+        let urls = [
+            "10003.swf?i5i84wb4",
+            "10007.swf?i447fg9c",
+            "10010.swf?i4o8fon4",
+            "10015.swf?i447f0ts",
+        ]
+        .map(|v| format!("http://mole.61.com/resource/map/Map_{v}"));
+        let expected = urls
+            .each_ref()
+            .map(|url| cws_to_fws(std::fs::read(nav.cache_path(url)).unwrap()));
+        let mut samples = Vec::new();
+        for round in 0..=40 {
+            for (url, reference) in urls.iter().zip(&expected) {
+                let start = Instant::now();
+                let data = futures::executor::block_on(async {
+                    nav.fetch(Request::get(url.clone()))
+                        .await
+                        .ok()
+                        .unwrap()
+                        .body()
+                        .await
+                        .unwrap()
+                });
+                if round > 0 {
+                    samples.push(start.elapsed().as_micros());
+                }
+                assert_eq!(data, *reference);
+            }
+        }
+        assert!(nav.inner.borrow().calls.borrow().is_empty());
+        samples.sort_unstable();
+        eprintln!(
+            "地图读取 {} 次，中位 {} 微秒，P95 {} 微秒，最慢 {} 微秒",
+            samples.len(),
+            samples[80],
+            samples[151],
+            samples[159]
+        );
     }
 
     #[test]

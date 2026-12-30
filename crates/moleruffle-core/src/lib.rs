@@ -160,6 +160,9 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if server::selected().id == server::OFFICIAL.id {
             set_default("MOLE_VECTOR_STATE", "1");
+            // 官服带版本串的小地图复用已展开字节，整个导航器最多保留 3 MiB。
+            #[cfg(target_os = "ios")]
+            set_default("MOLE_MAP_HOT", "1");
             // 仅在独立影片库实际析构后扫描弱索引。
             set_default("MOLE_SCENE_PRUNE", "1");
             // 保持嵌套跳帧次序，省掉已构造叶节点的重复构造检查。
@@ -269,6 +272,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_SWF_HUD",
     "MOLE_FULLSCREEN",
     "MOLE_WORLD_EDGES",
+    "MOLE_MAP_HOT",
     "MOLE_IOS_AUTOFILL",
     "MOLE_IOS_HUD",
     "MOLE_PAD_OPEN",

@@ -545,6 +545,7 @@ impl SettingsUi {
             }
         });
         self.confirm_row(ui, Confirm::ClearCache, "下次进场景要重新下载,确定吗?", |me| {
+            mole::cache::clear_hot_maps();
             let dir = mole::cache::cache_dir();
             let ok = !dir.exists() || std::fs::remove_dir_all(&dir).is_ok();
             me.toast(if ok { "已清空" } else { "清空失败" });
