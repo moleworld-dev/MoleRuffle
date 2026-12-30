@@ -1,5 +1,7 @@
 //! 单窗口 UIScene 生命周期。UIKit 回调只更新主线程状态并唤醒 winit，
 //! 不在回调内重入 App 或创建 Metal 表面。
+mod lifecycle;
+use self::lifecycle::Lifecycle;
 use super::UserEvent;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol};
@@ -13,7 +15,7 @@ use winit::{event_loop::EventLoopProxy, window::Window};
 
 thread_local! {
     static PROXY: OnceCell<EventLoopProxy<UserEvent>> = const { OnceCell::new() };
-    static ACTIVE: RefCell<Option<Retained<UIWindowScene>>> = const { RefCell::new(None) };
+    static STATE: RefCell<Lifecycle<Retained<UIScene>>> = const { RefCell::new(Lifecycle::new()) };
 }
 
 pub fn register(proxy: EventLoopProxy<UserEvent>) {
@@ -33,14 +35,7 @@ fn notify() {
 }
 
 fn deactivate(scene: &UIScene) {
-    // 断开通知可能迟于新场景激活，不能清除另一个窗口场景。
-    let current = ACTIVE.with_borrow(|slot| {
-        slot.as_deref()
-            .is_some_and(|s| std::ptr::eq(s.as_super(), scene))
-    });
-    if current {
-        ACTIVE.set(None);
-        tracing::info!("iOS 场景暂停");
+    if STATE.with_borrow_mut(|state| state.deactivate(scene)) {
         notify();
     }
 }
@@ -57,10 +52,9 @@ declare_class!(
     unsafe impl UISceneDelegate for MoleSceneDelegate {
         #[method(sceneDidBecomeActive:)]
         fn active(&self, scene: &UIScene) {
-            if scene.isKindOfClass(UIWindowScene::class()) {
-                // SAFETY: 已核对运行时类型，生命周期由主线程上的 Retained 管理。
-                ACTIVE.set(Some(unsafe { Retained::cast(scene.retain()) }));
-                tracing::info!("iOS 场景激活");
+            if scene.isKindOfClass(UIWindowScene::class())
+                && STATE.with_borrow_mut(|state| state.activate(scene.retain()))
+            {
                 notify();
             }
         }
@@ -79,7 +73,15 @@ declare_class!(
 );
 
 pub fn active() -> bool {
-    ACTIVE.with_borrow(Option::is_some)
+    STATE.with_borrow(|state| state.active_scene().is_some())
+}
+
+pub fn begin_suspend() -> bool {
+    STATE.with_borrow_mut(Lifecycle::begin_suspend)
+}
+
+pub fn begin_resume() -> bool {
+    STATE.with_borrow_mut(Lifecycle::begin_resume)
 }
 
 // UIStatusBarHidden 只决定启动状态。场景重新挂载或内外屏切换后，
@@ -91,7 +93,9 @@ pub fn refresh_system_bars(window: &Window) {
 }
 
 pub fn attach(window: &Window) -> Option<()> {
-    let scene = ACTIVE.with_borrow(Clone::clone)?;
+    let scene = STATE.with_borrow(|state| state.active_scene().cloned())?;
+    // SAFETY: sceneDidBecomeActive: 只保存已检查过类型的 UIWindowScene。
+    let scene: Retained<UIWindowScene> = unsafe { Retained::cast(scene) };
     let handle = window.window_handle().ok()?;
     let RawWindowHandle::UiKit(h) = handle.as_raw() else {
         return None;

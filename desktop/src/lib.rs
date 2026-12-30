@@ -115,8 +115,6 @@ struct App {
     pad_prefs: (bool, f64),
     /// 刚从后台回来(suspended 之后):下一次 tick 只推进一帧(见 `clamp_tick_dt`)。
     resume_pending: bool,
-    #[cfg(target_os = "ios")]
-    scene_active: bool,
     /// 时间差钳制的累计统计:(被钳次数, 被丢弃的总毫秒),限频打日志用。
     dt_clamped: (u32, f64),
     last_dt_clamp_log: Instant,
@@ -394,8 +392,6 @@ impl App {
             #[cfg(target_os = "android")]
             pad_prefs: (false, 1.0),
             resume_pending: false,
-            #[cfg(target_os = "ios")]
-            scene_active: false,
             dt_clamped: (0, 0.0),
             last_dt_clamp_log: Instant::now(),
             keys_held: std::collections::HashSet::new(),
@@ -1312,10 +1308,10 @@ impl ApplicationHandler<UserEvent> for App {
         // UIKit 和 winit 可能分别通知前台切换。只接受已激活的窗口场景，每次只恢复一次。
         #[cfg(target_os = "ios")]
         {
-            if !ios_scene::active() || self.scene_active {
+            if !ios_scene::begin_resume() {
                 return;
             }
-            self.scene_active = true;
+            tracing::info!("iOS 场景激活");
             if let Some(window) = &self.window {
                 ios_scene::attach(window).expect("恢复 iOS 窗口失败");
                 window.request_redraw();
@@ -1406,11 +1402,9 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             #[cfg(target_os = "ios")]
             UserEvent::SceneChanged => {
-                if ios_scene::active() {
-                    self.resumed(_el);
-                } else {
-                    self.suspended(_el);
-                }
+                // 旧场景断开和新场景激活可能同时入队。先处理尚未执行的暂停，再恢复最新场景。
+                self.suspended(_el);
+                self.resumed(_el);
                 return;
             }
             UserEvent::TaskPoll(runnable) => {
@@ -1467,8 +1461,11 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn suspended(&mut self, _el: &ActiveEventLoop) {
         #[cfg(target_os = "ios")]
-        if ios_scene::active() || !std::mem::take(&mut self.scene_active) {
-            return;
+        {
+            if !ios_scene::begin_suspend() {
+                return;
+            }
+            tracing::info!("iOS 场景暂停");
         }
         enter_runtime!(self);
         tracing::info!("进入后台,主动回收内存");
