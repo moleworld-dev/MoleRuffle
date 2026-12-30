@@ -2166,6 +2166,11 @@ pub fn desktop_main() -> anyhow::Result<()> {
         tracing::info!("开关文件 {applied}");
     }
     ruffle_render::evict::set_fast_paths(true);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        ruffle_render::evict::set_blend_tiles(true);
+        ruffle_render::evict::set_blend_tile_memo(true);
+    }
     // 纹理逐出开关:读 MOLE_TEXTURE_EVICT(Phase 1 不设=保持关=行为同现状)。
     ruffle_render::evict::init_from_env();
     apply_pool_budget();
@@ -2216,6 +2221,11 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         tracing::info!("开关文件 {applied}");
     }
     ruffle_render::evict::set_fast_paths(true);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        ruffle_render::evict::set_blend_tiles(true);
+        ruffle_render::evict::set_blend_tile_memo(true);
+    }
     ruffle_render::evict::init_from_env();
     apply_pool_budget();
     let srv = mole::server::selected();
