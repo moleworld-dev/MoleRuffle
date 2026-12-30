@@ -237,6 +237,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_DEFER_GOTO",
     "MOLE_LOADER_UNLOAD",
     "MOLE_BITMAP_ROWS",
+    "MOLE_MUTE",
     "MOLE_MOBILE_POOL",
     "MOLE_ANDROID_FRAME_PACING",
     "MOLE_COLD_POOL",
@@ -438,6 +439,19 @@ pub fn attach_storage_at(builder: PlayerBuilder, dir: PathBuf) -> PlayerBuilder 
 /// 调用一次,`SharedObject`(记住账号/各类本地存档)就会持久化到磁盘,重启不丢。
 pub fn attach_storage(builder: PlayerBuilder) -> PlayerBuilder {
     attach_storage_at(builder, mole_storage_dir())
+}
+
+/// 加载游戏前统一应用音量和字体。静音保留混音与时间轴行为，不改变系统音量。
+pub fn initialize_player(player: &mut Player) {
+    apply_mute(player, std::env::var("MOLE_MUTE").ok().as_deref());
+    set_mole_fonts(player);
+}
+
+fn apply_mute(player: &mut Player, flag: Option<&str>) {
+    if flag == Some("1") {
+        player.set_volume(0.0);
+        tracing::info!("客户端全部音频已静音");
+    }
 }
 
 /// 设置中文字体回退链。
@@ -1016,4 +1030,21 @@ fn mobile_gc_only_targets_small_devices_with_explicit_override() {
     assert!(!use_mobile_gc(4097, None));
     assert!(!use_mobile_gc(2048, Some("0")));
     assert!(use_mobile_gc(8192, Some("1")));
+}
+
+#[cfg(test)]
+mod startup_audio_tests {
+    use super::*;
+
+    #[test]
+    fn mute_all_before_first_frame_without_changing_normal_volume() {
+        let player = PlayerBuilder::new().build();
+        let mut player = player.lock().unwrap();
+        for (flag, volume) in [(None, 0.375), (Some("0"), 0.375), (Some("1"), 0.0)] {
+            player.set_volume(0.375);
+            apply_mute(&mut player, flag);
+            assert_eq!(player.volume(), volume, "MOLE_MUTE={flag:?}");
+        }
+        assert!(FLAG_KEYS.contains(&"MOLE_MUTE"));
+    }
 }

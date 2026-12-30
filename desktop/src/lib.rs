@@ -644,7 +644,7 @@ impl App {
                 height,
                 scale_factor: window.scale_factor(),
             });
-            mole::set_mole_fonts(&mut p);
+            mole::initialize_player(&mut p);
             // root SWF 用当前服务器的地址(与 navigator base / spoof 同源,见 core 的 server.rs)。
             p.fetch_root_movie(
                 mole::server::selected().swf_url.to_string(),
