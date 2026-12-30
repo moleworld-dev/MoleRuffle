@@ -443,3 +443,62 @@ bool mole_login_end(UIView *view, bool retry, bool submitted) {
     objc_setAssociatedObject(view,&loginKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return false;
 }
+
+// MARK: Disconnect
+// UIKit 主线程调用。每次展示创建独立的状态，旧弹窗的延迟回调不会写入新一轮。
+static char disconnectKey;
+@interface MoleDisconnect : NSObject
+@property(nonatomic,weak) UIAlertController *alert;
+@property(nonatomic) int32_t action;
+@end
+@implementation MoleDisconnect @end
+
+void mole_disconnect_present(void *rawView) {
+    UIView *view = (__bridge UIView *)rawView;
+    UIWindow *window = view.window;
+    UIViewController *root = window.rootViewController;
+    if (!root || root.viewIfLoaded.window != window || root.presentedViewController ||
+        root.isBeingDismissed || root.isBeingPresented || root.transitionCoordinator ||
+        (window.windowScene && window.windowScene.activationState != UISceneActivationStateForegroundActive) ||
+        objc_getAssociatedObject(view, &loginKey)) return;
+
+    MoleDisconnect *pending = objc_getAssociatedObject(view, &disconnectKey);
+    // UIKit 可以先撤下弹窗再回调，不能仅按 presentedViewController 判断是否已处理。
+    if (pending.action || pending.alert) return;
+
+    MoleDisconnect *prompt = [MoleDisconnect new];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"与服务器的连接已断开"
+        message:@"当前操作无法同步到服务器。要返回登录页吗？"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"暂时关闭" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) { (void)action; prompt.action = 2; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"返回登录页" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { (void)action; prompt.action = 1; }]];
+    // 弹窗持有回调，状态只弱引用弹窗。未能展示或被系统移除时允许下轮重试。
+    prompt.alert = alert;
+    objc_setAssociatedObject(view, &disconnectKey, prompt, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [root presentViewController:alert animated:NO completion:nil];
+}
+
+int32_t mole_disconnect_poll(void *rawView) {
+    if (!rawView) return 0;
+    UIView *view = (__bridge UIView *)rawView;
+    MoleDisconnect *prompt = objc_getAssociatedObject(view, &disconnectKey);
+    int32_t result = prompt.action;
+    if (result) objc_setAssociatedObject(view, &disconnectKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
+
+void mole_disconnect_cancel(void *rawView) {
+    if (!rawView) return;
+    UIView *view = (__bridge UIView *)rawView;
+    MoleDisconnect *prompt = objc_getAssociatedObject(view, &disconnectKey);
+    if (!prompt) return;
+    UIAlertController *alert = prompt.alert;
+    objc_setAssociatedObject(view, &disconnectKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (alert && alert.presentingViewController.presentedViewController == alert &&
+        !alert.presentedViewController && !alert.isBeingDismissed) {
+        [alert dismissViewControllerAnimated:NO completion:nil];
+    }
+}
+// MARK: End disconnect

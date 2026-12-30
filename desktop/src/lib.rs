@@ -48,6 +48,8 @@ mod ios_debug_hud;
 #[cfg(target_os = "ios")]
 mod ios_gamepad;
 #[cfg(target_os = "ios")]
+mod ios_disconnect;
+#[cfg(target_os = "ios")]
 mod ios_login;
 #[cfg(target_os = "ios")]
 mod ios_scene;
@@ -107,6 +109,8 @@ struct App {
     last_tick: Instant,
     #[cfg(target_os = "ios")]
     display_clock: ios_pacing::DisplayClock,
+    #[cfg(target_os = "ios")]
+    disconnect: ios_disconnect::Watch,
     /// 游戏内高级设置浮层(见 settings_ui.rs)。
     #[cfg(not(target_os = "android"))]
     settings_ui: Option<settings_ui::SettingsUi>,
@@ -386,6 +390,8 @@ impl App {
             last_tick: Instant::now(),
             #[cfg(target_os = "ios")]
             display_clock: Default::default(),
+            #[cfg(target_os = "ios")]
+            disconnect: Default::default(),
             #[cfg(not(target_os = "android"))]
             settings_ui: None,
             #[cfg(not(target_os = "android"))]
@@ -445,7 +451,11 @@ impl App {
         })
     }
 
-    fn build_player(&self, window: Arc<Window>) -> (Arc<Mutex<Player>>, Arc<AtomicBool>, String) {
+    fn build_player(
+        &self,
+        window: Arc<Window>,
+        existing: Option<Box<dyn ruffle_render::backend::RenderBackend>>,
+    ) -> (Arc<Mutex<Player>>, Arc<AtomicBool>, String) {
         // 渲染尺寸用 render_dims(iOS 已 ×render_scale() 降采样,省显存避免 jetsam)
         let (width, height) = render_dims(&window);
 
@@ -509,7 +519,9 @@ impl App {
         //   ① memory_hints: MemoryUsage —— 让 Metal 分配器更紧凑,省 ~150-400MB 冗余(默认 Performance 偏大块预分配);
         //   ② max_texture_dimension_2d 封顶 4096 —— 摩尔庄园源美术仅 960×560,足够;挡病态超大纹理分配。
         // ruffle 把 wgpu 及 create_wgpu_instance / Descriptors::new / SwapChainTarget::new 都 pub 出来了,无需 fork。
-        let (renderer, render_api) = {
+        let (renderer, render_api) = if let Some(renderer) = existing {
+            (renderer, self.render_api.clone())
+        } else {
             use ruffle_render_wgpu::backend::create_wgpu_instance;
             use ruffle_render_wgpu::descriptors::Descriptors;
             use ruffle_render_wgpu::target::SwapChainTarget;
@@ -616,14 +628,14 @@ impl App {
                 backend.set_overlay(Some(ui.overlay(surface_format)));
             }
             let _ = surface_format;
-            (backend, render_api)
+            (Box::new(backend) as Box<dyn ruffle_render::backend::RenderBackend>, render_api)
         };
 
         // 设备字体后端:系统字体 + 中文回退;并取软键盘标志(文本框聚焦时弹键盘)
         let ui = mole::MoleUiBackend::with_system_fonts();
         let kbd = ui.keyboard_flag();
         let mut builder = PlayerBuilder::new()
-            .with_renderer(renderer)
+            .with_boxed_renderer(renderer)
             .with_navigator(navigator)
             .with_ui(ui);
         match CpalAudioBackend::new(None) {
@@ -1161,6 +1173,44 @@ impl App {
         std::process::exit(0);
     }
 
+    /// 仅在用户明确选择返回登录页后销毁会话。保留窗口和渲染设备，不复用旧影片、连接或输入。
+    #[cfg(target_os = "ios")]
+    fn return_to_login(&mut self) {
+        let Some(window) = self.window.clone() else { return };
+        self.release_all_inputs("返回登录页");
+        let Some(old) = self.player.take() else { return };
+        let renderer = {
+            let mut player = old.lock().expect("player lock");
+            player.set_is_playing(false);
+            player.take_renderer_for_restart()
+        };
+        drop(old);
+        if self.kbd_on {
+            window.set_ime_allowed(false);
+            if let Some(tb) = self.textbar.as_mut() {
+                tb.set_visible(false);
+            }
+        }
+        self.kbd_on = false;
+        self.native_login = false;
+        self.kbd = None;
+        self.disconnect = Default::default();
+        self.root_retry = Default::default();
+        mole::ROOT_LOAD_FAILED.store(false, Ordering::Relaxed);
+        self.display_clock = Default::default();
+        let (player, keyboard, _) = self.build_player(window.clone(), Some(renderer));
+        self.player = Some(player);
+        self.kbd = Some(keyboard);
+        self.frames = 0;
+        self.last_hud_frames = 0;
+        self.last_tick = Instant::now();
+        self.last_pool_trim = self.last_tick;
+        self.relayout_overlays();
+        self.settings_ui_dirty = true;
+        window.request_redraw();
+        tracing::info!("已释放断线会话，重新载入登录页");
+    }
+
     /// 在内存告警、余量不足或退到后台时回收不可达对象、重置离屏池并请求分配器归还空闲页。
     /// 释放的逻辑字节、实际归还量与任务足迹降幅可能不同。
     fn reclaim_memory(&mut self, reason: &str) {
@@ -1363,7 +1413,7 @@ impl ApplicationHandler<UserEvent> for App {
         {
             self.settings_ui = Some(settings_ui::SettingsUi::new(&window));
         }
-        let (player, kbd, render_api) = self.build_player(window.clone());
+        let (player, kbd, render_api) = self.build_player(window.clone(), None);
         self.render_api = render_api;
         window.request_redraw();
         // iOS:创建纯触摸复制/粘贴工具条(挂到 UIView,初始隐藏)+ 可选调试面板
@@ -1828,6 +1878,13 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(target_os = "ios")]
         if let Some(overlap) = self.gamepad.as_mut().and_then(|gp| gp.keyboard_change()) {
             self.with_player(|p| p.set_mole_keyboard(overlap));
+        }
+        #[cfg(target_os = "ios")]
+        if !self.native_login
+            && let (Some(window), Some(player)) = (&self.window, &self.player)
+            && self.disconnect.requested(window, player)
+        {
+            self.return_to_login();
         }
         if self.last_mem_breakdown.elapsed() >= Duration::from_secs(10) {
             self.last_mem_breakdown = Instant::now();

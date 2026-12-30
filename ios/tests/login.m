@@ -53,7 +53,22 @@
         mole_login_end(view,false,false);
         CHECK("delete",mole_forget_saved() && !mole_has_saved());
         CHECK("prefill-disabled",!mole_prefill_enabled());
-        [report writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/test.plist"] atomically:YES];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),dispatch_get_main_queue(), ^{
+            void *raw=(__bridge void *)view;
+            mole_disconnect_present(raw);
+            UIViewController *root=self.window.rootViewController;
+            UIAlertController *alert=(UIAlertController *)root.presentedViewController;
+            CHECK("disconnect-shown",[alert isKindOfClass:UIAlertController.class]);
+            CHECK("disconnect-buttons",alert.actions.count==2);
+            CHECK("disconnect-no-default-action",mole_disconnect_poll(raw)==0);
+            mole_disconnect_present(raw);
+            CHECK("disconnect-idempotent",alert==root.presentedViewController);
+            mole_disconnect_cancel(raw);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),dispatch_get_main_queue(), ^{
+                CHECK("disconnect-cleared",!root.presentedViewController && mole_disconnect_poll(raw)==0);
+                [report writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/test.plist"] atomically:YES];
+            });
+        });
     });
 }
 @end
