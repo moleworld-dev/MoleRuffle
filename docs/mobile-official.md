@@ -130,3 +130,17 @@ iOS 27.1 Duo 模拟器，678 × 466 点，渲染比例 80%。在同一官服进�
 ### 官服地图复查
 
 在 Duo 模拟器官服完成 16 轮切图、背包与任务档案测试，再做 12 轮交替切图和弹窗操作。重新打开世界地图悬停摩尔城堡，区域信息中“洛克…城堡大厅”、庄园游戏和区域场景均可见。较早的模拟器基线中该提示已经可见。此处只能确认该路径的显示情况，不能证明 Windows 报告的同一缺字已经修复。未发送好友申请，未复现原报告的 defend_fla 白屏和 Windows 线程栈溢出。
+
+### 问题 #2 的官服元件回归
+
+在 Duo 模拟器进家园时，加载记录中出现 `resource/NPC/defend.swf`。本次用该文件在本地重放 `defend_fla.Timeline_3`。首帧调用 `stop()`，随后读取 `loaderInfo.sharedEvents` 并派发 `moleBone`。这个名字本身不能确认白屏来自哪一个小游戏。
+
+本地测试只在内存中建立子时间轴，保持其脱离舞台，核对加载器身份和父影片收到的事件。将已有的官服文件以 `defend.swf` 放在仓库外的独立目录，运行下方命令。不需要登录或连接服务器。仓库仅包含测试宿主和断言。
+
+```sh
+export MOLE_DEFEND_DIR=/path/to/local/fixture
+cargo test --locked -p moleruffle-desktop --test mobile_player -- official_detached_npc --ignored
+MOLE_DETACHED_LOADER_INFO=0 cargo test --locked -p moleruffle-desktop --test mobile_player -- official_detached_npc --ignored
+```
+
+本次第一条命令得到 `detached=true owner=true` 和 `moleBone`。第二条故意关闭现有兼容开关，得到 `detached=true owner=false`，收不到事件，测试按预期失败。这证明子时间轴缺失加载器的路径能被测试捕获。Windows 11 地图偶发白屏与该错误的因果关系仍待复现。

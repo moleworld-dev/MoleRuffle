@@ -23,11 +23,16 @@ impl LogBackend for Events {
 
 fn play(name: &str, frames: usize) -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene");
+    play_from(name, frames, &dir)
+}
+
+fn play_from(name: &str, frames: usize, dir: &Path) -> Vec<String> {
     let mut executor = NullExecutor::new();
-    let navigator = NullNavigatorBackend::with_base_path(&dir, &executor).unwrap();
+    let navigator = NullNavigatorBackend::with_base_path(dir, &executor).unwrap();
     let path = dir.join(name);
     let root = SwfMovie::from_data(
-        &std::fs::read(&path).unwrap(),
+        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene").join(name))
+            .unwrap(),
         url::Url::from_file_path(path).unwrap().to_string(),
         None,
     )
@@ -167,5 +172,19 @@ fn replaced_character_buttons_preserve_live_and_unrelated_callbacks() {
             "stillAttached=10",
             "removedLater=11,9"
         ]
+    );
+}
+
+// The game asset stays outside the repository. The test navigates only to
+// a local file, with no account, network, or persistent game state.
+#[test]
+#[ignore = "set MOLE_DEFEND_DIR to a local directory containing the official defend.swf"]
+fn official_detached_npc_delivers_first_frame_event() {
+    let dir = std::env::var_os("MOLE_DEFEND_DIR").expect("缺少 MOLE_DEFEND_DIR");
+    let dir = std::fs::canonicalize(dir).unwrap();
+    assert!(dir.join("defend.swf").is_file());
+    assert_eq!(
+        play_from("DefendProbe.swf", 48, &dir),
+        ["detached=true owner=true", "moleBone"]
     );
 }
