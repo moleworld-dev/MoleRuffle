@@ -33,5 +33,7 @@ open -a Simulator
 sleep 3
 
 echo "== 4. 安装 + 启动 =="
-xcrun simctl install booted "$APP"
-xcrun simctl launch --console-pty booted "$BUNDLE_ID"
+xcrun simctl install "$SIM" "$APP"
+# 测试默认静音。simctl 只把 SIMCTL_CHILD_ 前缀的环境变量传给应用。
+SIMCTL_CHILD_MOLE_MUTE="${SIMCTL_CHILD_MOLE_MUTE:-${MOLE_MUTE:-1}}" \
+  xcrun simctl launch --console-pty "$SIM" "$BUNDLE_ID"
