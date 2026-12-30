@@ -35,7 +35,8 @@ fn play(name: &str, frames: usize) -> Vec<String> {
     let events = Events::default();
     let player = PlayerBuilder::new()
         .with_scene_library_gc(true)
-        .with_mole_scene_lifetime(name == "ReplaceViews.swf")
+        .with_mole_scene_lifetime(matches!(name, "ReplaceViews.swf" | "Task.swf"))
+        .with_mole_task_lifetime(std::env::var("MOLE_TASK_LIFETIME").as_deref() != Ok("0"))
         .with_mole_panel_lifetime(std::env::var("MOLE_PANEL_LIFETIME").as_deref() != Ok("0"))
         .with_deferred_script_goto(std::env::var("MOLE_DEFER_GOTO").as_deref() != Ok("0"))
         .with_detached_loader_info(std::env::var("MOLE_DETACHED_LOADER_INFO").as_deref() != Ok("0"))
@@ -132,5 +133,20 @@ fn replacing_views_keeps_current_and_unrelated_callbacks() {
     assert_eq!(
         play("ReplaceViews.swf", 60),
         ["keys=2 other=true current=true", "identyCredit", "other", "doTask550"]
+    );
+}
+
+#[test]
+fn repeated_task_xml_keeps_progress_and_distinct_batches() {
+    assert_eq!(
+        play("Task.swf", 4),
+        [
+            "same=2 current=true progress=7 runs=13",
+            "changed=4",
+            "different=4",
+            "replaced=4",
+            "binary=2 positions=1,2",
+            "mutated=4"
+        ]
     );
 }

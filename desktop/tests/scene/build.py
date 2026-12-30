@@ -11,12 +11,13 @@ abc = max(root.glob("target/*/build/ruffle_core-*/out/playerglobal_import.abc"),
           key=lambda file: file.stat().st_mtime)
 with tempfile.TemporaryDirectory() as temp:
     for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy", "Detached", "DetachedChild", "NestedGoto",
-                 "Map_10015", "BagViewPanel", "ReplaceViews"):
+                 "Map_10015", "BagViewPanel", "ReplaceViews", "Task"):
         source = Path(temp, name + ".as")
         source.write_bytes((here / source.name).read_bytes())
+        symbol_name = "com.mole.app.task.Task" if name == "Task" else name
         subprocess.run(["java", "-XX:ActiveProcessorCount=1", "-classpath", jar,
                         "macromedia.asc.embedding.Main", "-AS3", "-import", abc,
-                        "-swf", f"{name},64,64,24", source.name], cwd=temp, check=True)
+                        "-swf", f"{symbol_name},64,64,24", source.name], cwd=temp, check=True)
         swf = bytearray(source.with_suffix(".swf").read_bytes())
         # 将类绑定到子时间轴而非根。根自带 LoaderInfo，不能复现脱离舞台的子元件。
         if name == "DetachedChild":
