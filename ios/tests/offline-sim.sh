@@ -29,9 +29,12 @@ if [[ -n "${MOLE_DEFEND_DIR:-}" ]]; then
     cp "$MOLE_DEFEND_DIR/defend.swf" "$work/scene/"
     export SIMCTL_CHILD_MOLE_DEFEND_DIR="$work/scene"
 fi
+cases=(--test delayed_bag --test scene_cycle)
+if [[ "${MOLE_STRESS_GC:-0}" != 1 ]]; then
+    cases+=(--test popup_cache --test mobile_player)
+fi
 cargo +stable test --locked --offline --release --target aarch64-apple-ios-sim \
-    -j1 -p moleruffle-desktop --test delayed_bag --test scene_cycle \
-    --test popup_cache --test mobile_player --no-run \
+    -j1 -p moleruffle-desktop "${cases[@]}" --no-run \
     --message-format=json-render-diagnostics > "$work/build.jsonl"
 python3 - "$work" <<'PY'
 import json, pathlib, shutil, sys
@@ -53,6 +56,37 @@ export SIMCTL_CHILD_MOLE_BAG_ATTACH=1 SIMCTL_CHILD_MOLE_IDLE_CAB=1
 export SIMCTL_CHILD_MOLE_SCENE_GC=1 SIMCTL_CHILD_MOLE_DETACHED_LOADER_INFO=1
 export SIMCTL_CHILD_MOLE_FAST_SCRIPTS=1 SIMCTL_CHILD_MOLE_FAST_CONSTRUCT=1
 export SIMCTL_CHILD_MOLE_OWNED_FWS=1 SIMCTL_CHILD_MOLE_IMAGE_LIBRARY_GC=1
+# 大堆专项。每次新建进程，模拟常驻对象，回收计时排除预热和结尾强制收集。
+if [[ "${MOLE_STRESS_GC:-0}" == 1 ]]; then
+    export SIMCTL_CHILD_MOLE_SCENE_PRUNE=1 SIMCTL_CHILD_MOLE_TEST_RESIDENT=1
+    export SIMCTL_CHILD_MOLE_GC_SHARE_TICK=1 SIMCTL_CHILD_MOLE_GC_BATCH_SWEEP=1
+    run_case scene_cycle
+    run_case delayed_bag
+    for mode in 000 100 110 111 111 110 100 000; do
+        export SIMCTL_CHILD_MOLE_TEST_MOBILE_GC="${mode:0:1}"
+        export SIMCTL_CHILD_MOLE_BAG_GC="${mode:1:1}"
+        export SIMCTL_CHILD_MOLE_GC_TIME_SLICE="${mode:2:1}"
+        echo "移动端提早回收、背包提示、限时回收 $mode"
+        run_case delayed_bag --ignored natural_collection 2>&1 | tee -a "$work/heap$mode"
+    done
+    python3 - "$work" <<'CHECK_GC'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+def samples(mode):
+    data = (root / f"heap{mode}").read_text()
+    rows = re.findall(r"峰值 (\d+) 库、(\d+) 字节，结尾回收后 (\d+) 库", data)
+    if len(rows) != 2 or any(n != "7" for _, _, n in rows):
+        sys.exit(f"大堆样例轮数或最终库数错误 {mode}: {rows}")
+    return [(int(libs), int(heap)) for libs, heap, _ in rows]
+baseline, early, bag, timed = map(samples, ("000", "100", "110", "111"))
+for i in range(2):
+    for metric in range(2):
+        if not bag[i][metric] < min(baseline[i][metric], early[i][metric]):
+            sys.exit(f"大堆背包的库数或堆峰值没有下降 {baseline} / {early} / {bag}")
+print(f"千轮大堆背包（峰值库数，堆字节）{baseline} → {bag}；限时组 {timed}")
+CHECK_GC
+    exit 0
+fi
 for mode in 0 1; do
     echo "场景索引优化 MOLE_SCENE_PRUNE=$mode"
     export SIMCTL_CHILD_MOLE_SCENE_PRUNE="$mode"

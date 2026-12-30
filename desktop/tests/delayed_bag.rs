@@ -73,7 +73,9 @@ fn exercise(loaded: bool, rounds: usize, natural: bool) {
         .with_mole_panel_lifetime(std::env::var("MOLE_PANEL_LIFETIME").as_deref() != Ok("0"))
         .with_detached_loader_info(true)
         .with_loader_unload_events(true)
-        .with_mobile_gc_pacing(natural)
+        .with_mobile_gc_pacing(
+            natural && std::env::var("MOLE_TEST_MOBILE_GC").as_deref() != Ok("0"),
+        )
         .with_frame_rate(natural.then_some(24.0))
         .with_autoplay(true)
         .with_navigator(navigator)
@@ -105,6 +107,11 @@ fn exercise(loaded: bool, rounds: usize, natural: bool) {
     };
     let mut samples = vec![];
     let mut ticks = Vec::new();
+    // 把预热和结尾强制回收排除，只采样自然更新，单列一次更新中所有 GC 调用的合计。
+    let mut gc_us = Vec::new();
+    if natural {
+        player.lock().unwrap().set_gc_timing(true);
+    }
     for _ in 0..rounds * 30 {
         {
             let mut p = player.lock().unwrap();
@@ -113,6 +120,8 @@ fn exercise(loaded: bool, rounds: usize, natural: bool) {
                     let start = std::time::Instant::now();
                     p.tick(ruffle_core::FloatDuration::from_millis(1000.0 / 24.0));
                     ticks.push(start.elapsed().as_micros());
+                    let (_, total, _) = p.take_gc_timing().expect("已开启 GC 计时");
+                    gc_us.push(total.as_micros());
                 } else {
                     p.run_frame();
                 }
@@ -145,6 +154,15 @@ fn exercise(loaded: bool, rounds: usize, natural: bool) {
         let peak = samples.iter().map(|s| s.1).max().unwrap();
         let bytes = samples.iter().map(|s| s.3).max().unwrap();
         ticks.sort_unstable();
+        gc_us.sort_unstable();
+        eprintln!(
+            "更新峰值 {} 微秒，GC 每次更新 P99 {} 微秒，峰值 {} 微秒，总计 {} 微秒，超 4 毫秒 {} 次",
+            ticks.last().unwrap(),
+            gc_us[gc_us.len() * 99 / 100],
+            gc_us.last().unwrap(),
+            gc_us.iter().sum::<u128>(),
+            gc_us.iter().filter(|&&us| us > 4000).count()
+        );
         p.force_gc();
         p.force_gc();
         let final_count = p.library_movie_count();

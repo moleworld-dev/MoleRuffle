@@ -357,12 +357,25 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
         Ok("1") => true,
         _ => server::selected().id == server::OFFICIAL.id,
     };
+    let official = server::selected().id == server::OFFICIAL.id;
+    let scene_gc = std::env::var("MOLE_SCENE_GC").as_deref() != Ok("0");
+    let scene_lifetime = scene_gc && official
+        && std::env::var("MOLE_SCENE_LIFETIME").as_deref() != Ok("0");
+    let panel_lifetime = std::env::var("MOLE_PANEL_LIFETIME").as_deref() != Ok("0");
     #[cfg(any(target_os = "ios", target_os = "android"))]
-    let mobile_gc = server::selected().id == server::OFFICIAL.id
-        && use_mobile_gc(mem::total_ram_mb(), std::env::var("MOLE_MOBILE_GC").ok().as_deref());
+    let mobile_gc = official
+        && use_mobile_gc(
+            mem::total_ram_mb(),
+            std::env::var("MOLE_MOBILE_GC").ok().as_deref(),
+            cfg!(target_os = "ios")
+                && scene_lifetime
+                && panel_lifetime
+                && std::env::var("MOLE_BAG_ATTACH").as_deref() != Ok("0")
+                && std::env::var("MOLE_GC_SLICE").as_deref() == Ok("1")
+                && std::env::var("MOLE_BAG_GC").as_deref() == Ok("1"),
+        );
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let mobile_gc = false;
-    let scene_gc = std::env::var("MOLE_SCENE_GC").as_deref() != Ok("0");
     // 只清理脱离显示树的绘制目标，保留脚本对象和同帧重挂的控件。
     let detached_cache_gc = match std::env::var("MOLE_IDLE_CAB").as_deref() {
         Ok("0") => false,
@@ -393,12 +406,8 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
     builder
         .with_scene_library_gc(scene_gc)
         .with_mobile_gc_pacing(mobile_gc)
-        .with_mole_scene_lifetime(
-            scene_gc
-                && server::selected().id == server::OFFICIAL.id
-                && std::env::var("MOLE_SCENE_LIFETIME").as_deref() != Ok("0"),
-        )
-        .with_mole_panel_lifetime(std::env::var("MOLE_PANEL_LIFETIME").as_deref() != Ok("0"))
+        .with_mole_scene_lifetime(scene_lifetime)
+        .with_mole_panel_lifetime(panel_lifetime)
         .with_mole_tail_lifetime(std::env::var("MOLE_TAIL_LIFETIME").as_deref() != Ok("0"))
         .with_mole_task_lifetime(std::env::var("MOLE_TASK_LIFETIME").as_deref() != Ok("0"))
         .with_shared_library_bitmaps(share_bitmaps)
@@ -1027,21 +1036,24 @@ mod ios_clipboard {
 
 /// 仅手机宿主调用。无法读取物理内存时保留引擎默认值。
 #[cfg(any(test, target_os = "ios", target_os = "android"))]
-fn use_mobile_gc(ram_mib: u64, flag: Option<&str>) -> bool {
+fn use_mobile_gc(ram_mib: u64, flag: Option<&str>, ios_bag_gc: bool) -> bool {
     match flag {
         Some("0") => false,
         Some("1") => true,
-        _ => (1..=4096).contains(&ram_mib),
+        // 大内存 iOS 也需要分片起搏，才能在背包预览退场时偿还旧资源的回收债务。
+        _ => ram_mib != 0 && (ram_mib <= 4096 || ios_bag_gc),
     }
 }
 
 #[test]
-fn mobile_gc_only_targets_small_devices_with_explicit_override() {
-    assert!(!use_mobile_gc(0, None));
-    assert!(use_mobile_gc(4096, None));
-    assert!(!use_mobile_gc(4097, None));
-    assert!(!use_mobile_gc(2048, Some("0")));
-    assert!(use_mobile_gc(8192, Some("1")));
+fn mobile_gc_only_targets_small_devices_or_ios_with_bag_pacing() {
+    assert!(!use_mobile_gc(0, None, true));
+    assert!(use_mobile_gc(4096, None, false));
+    assert!(!use_mobile_gc(4097, None, false));
+    assert!(use_mobile_gc(11569, None, true));
+    assert!(!use_mobile_gc(11569, Some("0"), true));
+    assert!(!use_mobile_gc(2048, Some("0"), false));
+    assert!(use_mobile_gc(8192, Some("1"), false));
 }
 
 #[cfg(test)]
