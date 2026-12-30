@@ -65,6 +65,8 @@ mod pointer;
 mod pad_layout;
 #[cfg(not(target_os = "android"))]
 mod settings_ui;
+#[cfg(not(target_os = "android"))]
+mod overlay_input;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod window_state;
 
@@ -1978,7 +1980,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.perf_tick_max_us = self.perf_tick_max_us.max(tick_us);
         // 设置浮层:打开时每轮运行界面并强制出帧;关闭后再画一帧把它擦掉。
         #[cfg(not(target_os = "android"))]
-        let needs_render = needs_render || self.settings_ui_frame();
+        let needs_render = overlay_input::update_frame(needs_render, || self.settings_ui_frame());
         // 变换插值模式:逻辑仍锁 24fps(tick 内部累加器决定),但每轮都出帧(~60fps),
         // 靠插值 alpha 让显示平滑。非插值模式保持原"仅脏渲染"逻辑。
         #[cfg(not(target_os = "ios"))]

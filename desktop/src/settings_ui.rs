@@ -8,6 +8,7 @@
 //! 打开时浮层吃掉全部输入,游戏收不到;关闭时只拦截落在齿轮上的点按。
 //! 设置项按 `moleruffle_core::settings::SPECS` 自动生成,存进 settings.txt;服务器改 server.txt。
 
+use crate::overlay_input::{coalesce_cursor, gear_pointer};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -257,10 +258,10 @@ impl SettingsUi {
                 }
                 false
             }
-            WindowEvent::CursorMoved { position, .. } => {
+            WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. } => {
                 // 记下位置给下面的点击判断用(不吞:游戏也要光标)。
                 let _ = self.state.on_window_event(window, event);
-                let _ = position;
+                coalesce_cursor(self.state.egui_input_mut());
                 false
             }
             WindowEvent::MouseInput {
@@ -268,7 +269,9 @@ impl SettingsUi {
                 button: MouseButton::Left,
                 ..
             } => {
-                let pos = self.ctx.input(|i| i.pointer.latest_pos());
+                let pos = gear_pointer(self.state.egui_input(), || {
+                    self.ctx.input(|i| i.pointer.latest_pos())
+                });
                 let on_gear = pos.is_some_and(|p| self.gear.contains(p));
                 match state {
                     ElementState::Pressed if on_gear => {
