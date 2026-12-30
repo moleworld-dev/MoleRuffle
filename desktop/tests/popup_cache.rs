@@ -32,6 +32,7 @@ fn retained_popup_releases_only_detached_textures() {
         .build();
     let mut p = player.lock().unwrap();
     assert!(p.preload(&mut ExecutionLimit::none()));
+    let pressure = std::env::var("MOLE_TEST_PRESSURE").as_deref() == Ok("1");
     let mut peak = 0;
     let mut closed = 0;
     for i in 0..56 {
@@ -47,6 +48,23 @@ fn retained_popup_releases_only_detached_textures() {
         if i == 46 {
             p.force_gc();
             closed = evict::EMPTY_LIVE_BYTES.load(Relaxed);
+        }
+        if pressure && matches!(i, 22 | 46) {
+            let renderer = (p.renderer_mut() as &mut dyn Any)
+                .downcast_mut::<WgpuRenderBackend<TextureTarget>>()
+                .unwrap();
+            let before = renderer.retained_cache_bytes();
+            renderer.release_render_caches();
+            assert_eq!(renderer.retained_cache_bytes(), [0; 4]);
+            renderer.release_render_caches();
+            let after = evict::GPU_GAUGES.each_ref().map(|item| item.load(Relaxed));
+            eprintln!("pressure frame={i} before={before:?} after={after:?}");
+            assert!(before.iter().sum::<u64>() > 0);
+            assert_eq!(after, [0; 4]);
+            assert_eq!(
+                evict::EMPTY_LIVE_BYTES.load(Relaxed),
+                if i == 46 { closed } else { live }
+            );
         }
         for (x, y, pixel) in image.enumerate_pixels() {
             let expected = if x >= 56 && y < 8 {
@@ -67,7 +85,7 @@ fn retained_popup_releases_only_detached_textures() {
     eprintln!("peak={peak} closed={closed} pool={stats:?}");
     assert_eq!(closed, 8 * 8 * 4);
     assert!(peak <= 2 * 48 * 48 * 4 + 8 * 8 * 4);
-    if reuse {
+    if reuse && !pressure {
         assert_eq!(stats[1], 3);
         assert_eq!(stats[0], 40);
     }

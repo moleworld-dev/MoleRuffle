@@ -1232,10 +1232,20 @@ impl App {
     fn reclaim_memory(&mut self, reason: &str) {
         let Some(w) = self.window.clone() else { return };
         let before = mole::mem::footprint_mb().unwrap_or(0);
-        let (width, height) = render_dims(&w);
-        let scale_factor = w.scale_factor();
         self.with_player(|p| {
             p.force_gc();
+            // 后台不重新配置 Metal 表面，也不重算舞台坐标。由实际尺寸变更触发重排。
+            #[cfg(target_os = "ios")]
+            if std::env::var("MOLE_PRESSURE_CACHE").as_deref() != Ok("0")
+                && let Some(renderer) = <dyn std::any::Any>::downcast_mut::<
+                    WgpuRenderBackend<ruffle_render_wgpu::target::SwapChainTarget>,
+                >(p.renderer_mut())
+            {
+                renderer.release_render_caches();
+                return;
+            }
+            let (width, height) = render_dims(&w);
+            let scale_factor = w.scale_factor();
             p.set_viewport_dimensions(ViewportDimensions {
                 width,
                 height,
@@ -1253,7 +1263,7 @@ impl App {
 
     /// iOS 内存观测 + 自适应守卫 + 刷新调试 HUD(时间驱动,在 about_to_wait 每 ~0.5s 调一次)。
     /// `since` = 距上次调用的间隔,用于算实时 FPS(渲染帧数差 / 间隔)。
-    /// 守卫:余量跌破 SOFT/URGENT 阈值就主动重置纹理池(set_viewport 同尺寸 → TexturePool::new()
+    /// 守卫:余量跌破 SOFT/URGENT 阈值就主动重置纹理池(TexturePool::new()
     /// 释放累积的 ~1GB 池纹理),把进程锁在墙下。
     #[cfg(target_os = "ios")]
     fn mem_hud_tick(&mut self, since: Duration) {
