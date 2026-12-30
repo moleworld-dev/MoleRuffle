@@ -13,11 +13,18 @@ package {
         private var map:Loader = new Loader();
         private var bag:Loader = new Loader();
         private var previews:Array;
+        private var external:Boolean;
+        private var loaded:Boolean;
+        private var rounds:int;
         private var phase:int;
         private var round:int;
         private var wait:int;
 
         public function DelayedBag() {
+            external = loaderInfo.parameters.previews == "local";
+            loaded = external || loaderInfo.parameters.previews == "yes";
+            rounds = int(loaderInfo.parameters.rounds);
+            if (rounds < 1) rounds = 20;
             addEventListener(Event.ENTER_FRAME, advance);
         }
 
@@ -54,6 +61,11 @@ package {
                 for (var i:int = 0; i < 4; ++i) {
                     sprite = new Sprite();
                     table[sprite] = panel;
+                    if (loaded) {
+                        var sub:Loader = new Loader();
+                        sprite.addChild(sub);
+                        sub.load(new URLRequest(external ? "preview" + i + ".swf" : "Scene.swf"));
+                    }
                     previews.push(sprite);
                 }
                 delete table[panel];
@@ -67,12 +79,22 @@ package {
                 wait = 2;
                 return;
             }
+            if (loaded) {
+                for each (sprite in previews) {
+                    var child:DisplayObject = Loader(sprite.getChildAt(0)).content;
+                    if (!child) return;
+                    if (!external && (child.width != 32 || MovieClip(child).totalFrames != 2)) {
+                        trace("bad preview");
+                        return;
+                    }
+                }
+            }
             var count:int;
             for (var key:Object in table) count++;
             var valid:Boolean = table[outsider] === "outside" && table[moved] is Function && table[moved]() === "moved";
             for each (sprite in previews) valid = valid && table[sprite] === panel;
             trace(++round + " " + count + " " + valid);
-            if (round == 20) {
+            if (round == rounds) {
                 removeEventListener(Event.ENTER_FRAME, advance);
                 return;
             }
