@@ -97,6 +97,7 @@ pub fn cache_summary() -> (u64, u64, u64, u64) {
 pub struct CachingNavigator<N> {
     inner: Rc<RefCell<N>>,
     cache_dir: PathBuf,
+    empty_icons: Rc<RefCell<EmptyIcons>>,
     /// 预取中的请求:(匹配键, 是否忽略查询串, 已启动的请求)。匹配的下一次 fetch 直接接手,
     /// 见 [`Self::prefetch`]。
     prefetched: RefCell<Vec<(String, bool, Prefetch, std::time::Instant)>>,
@@ -130,6 +131,7 @@ impl<N> CachingNavigator<N> {
         Self {
             inner: Rc::new(RefCell::new(inner)),
             cache_dir,
+            empty_icons: Default::default(),
             prefetched: RefCell::new(Vec::new()),
         }
     }
@@ -298,9 +300,10 @@ fn is_versioned_text(abs: &Url) -> bool {
     if !(path.ends_with(".xml") || path.ends_with(".txt")) {
         return false;
     }
-    let Some(query) = abs.query() else {
-        return false;
-    };
+    abs.query().is_some_and(is_version_token)
+}
+
+fn is_version_token(query: &str) -> bool {
     let token = query.as_bytes();
     token.len() >= 7
         && token.len() <= 11
@@ -308,6 +311,57 @@ fn is_versioned_text(abs: &Url) -> bool {
         && token[1..]
             .iter()
             .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+}
+
+/// 官服背包装扮图标有时返回 200 和零字节（如 18110.swf）。仅在当前导航器内
+/// 记下这次失败的时间，按完整网址区分版本。路径和版本串都限长，避免无界保留。
+#[derive(Default)]
+struct EmptyIcons {
+    failed_at: IndexMap<String, std::time::Instant>,
+}
+
+impl EmptyIcons {
+    const LIMIT: usize = 64;
+    // 实测连续开背包时同一资源约隔 71 秒请求一次。重复命中不延长冷却。
+    const TTL: Duration = Duration::from_secs(90);
+
+    fn accepts(abs: &Url) -> bool {
+        let Some(id) = abs
+            .path()
+            .strip_prefix("/resource/cloth/icon/")
+            .and_then(|name| name.strip_suffix(".swf"))
+        else {
+            return false;
+        };
+        (1..=10).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_digit())
+            && server::selected().id == server::OFFICIAL.id
+            && abs.host_str() == Some(server::OFFICIAL.host)
+            && matches!(abs.scheme(), "http" | "https")
+            && abs.port().is_none()
+            && abs.username().is_empty()
+            && abs.password().is_none()
+            && abs.fragment().is_none()
+            && abs.query().is_none_or(is_version_token)
+    }
+
+    fn suppressed(&self, url: &str, now: std::time::Instant) -> bool {
+        self.failed_at
+            .get(url)
+            .is_some_and(|at| now.saturating_duration_since(*at) < Self::TTL)
+    }
+
+    fn clear(&mut self, url: &str) {
+        self.failed_at.shift_remove(url);
+    }
+
+    fn record(&mut self, url: &str, now: std::time::Instant) {
+        self.clear(url);
+        if self.failed_at.len() == Self::LIMIT {
+            self.failed_at.shift_remove_index(0);
+        }
+        self.failed_at.insert(url.to_owned(), now);
+    }
 }
 
 /// 后台复核一个命中缓存的带版本文本:重新下载,内容和缓存不同就覆盖缓存(下次启动生效)。
@@ -606,6 +660,10 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
             .as_ref()
             .filter(|u| is_cacheable(u, request.body().is_some()))
             .map(|u| self.cache_path(u.as_str()));
+        let empty_icons = (cache_path.is_some()
+            && request.headers().is_empty()
+            && abs.as_ref().is_some_and(EmptyIcons::accepts))
+        .then(|| self.empty_icons.clone());
 
         // 只对可缓存的资源 SWF 在后台解压(root Client.swf 不可缓存,保持原样)。
         let is_swf = url
@@ -670,6 +728,9 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                 .await
                 .flatten();
                 if let Some((disk_len, bytes)) = hit {
+                    if let Some(icons) = &empty_icons {
+                        icons.borrow_mut().clear(&resp_url);
+                    }
                     CACHE_HITS.fetch_add(1, Ordering::Relaxed);
                     CACHE_HIT_BYTES.fetch_add(disk_len as u64, Ordering::Relaxed);
                     tracing::debug!("缓存命中: {resp_url}");
@@ -688,12 +749,25 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                 CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
             }
 
+            // 先读真实缓存，其他并发请求可能已写入有效图标。保留原来的 HTTP 状态和
+            // 空正文，让脚本仍收到原有的加载失败事件。重复访问不延长冷却时间。
+            if let Some(icons) = &empty_icons
+                && icons
+                    .borrow()
+                    .suppressed(&resp_url, std::time::Instant::now())
+            {
+                return Ok(
+                    Box::new(CachedResponse::new(resp_url, Vec::new())) as Box<dyn SuccessResponse>
+                );
+            }
+
             // ② 未命中:走网络。GET 幂等:失败重试至多 RETRIES 次;发往游戏服务器的请求停滞时并发对冲
             //    (见 STALL / HEDGE_GAP)。要读 body 的(可缓存资源、root SWF)分块读取,每拿到响应头或一块
             //    数据就记一次"进展";其余的拿到响应头就算成功,原样交回引擎(XML/文本的字符集信息在原
             //    响应对象上,不能换成我们自己的包装)。
             enum Fetched {
                 Response(Box<dyn SuccessResponse>),
+                EmptyIcon,
                 Body {
                     final_url: String,
                     bytes: Vec<u8>,
@@ -712,6 +786,7 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                 // 借用只在同步的 fetch() 调用期间持有,拿到 future 后立刻释放,绝不跨 await
                 let fut = inner.borrow().fetch(req);
                 let url = url.clone();
+                let icon_url = empty_icons.as_ref().map(|_| resp_url.as_str());
                 let progress = last_progress.clone();
                 let attempt_started = std::time::Instant::now();
                 Box::pin(async move {
@@ -748,6 +823,14 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                             Ok(None) => break,
                             Err(error) => return Err(ErrorResponse { url, error }),
                         }
+                    }
+                    if bytes.is_empty()
+                        && icon_url == Some(final_url.as_str())
+                        && !resp.redirected()
+                        && encoding.is_none()
+                        && expected.unwrap_or(0) == 0
+                    {
+                        return Ok(Fetched::EmptyIcon);
                     }
                     // 在选择获胜请求之前验证。坏响应既不能取消其它在途请求，也不能落盘。
                     let (bytes, decoded) = if is_swf && bytes.starts_with(b"CWS") {
@@ -790,6 +873,7 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
             let mut hard_stalls = 0u32;
             // 收到过确定性失败(4xx)就不再对冲:同一个资源再发也是 4xx。
             let mut no_more_hedge = false;
+            let mut saw_empty_icon = false;
             let mut last_err: Option<ErrorResponse> = None;
             // 有别的尝试在途时收到的确定性失败,及收到的时刻:给在途的宽限 STALL,期间没有任何进展就报它。
             let mut deterministic_err: Option<(ErrorResponse, std::time::Instant)> = None;
@@ -805,7 +889,7 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                 if let Some((_, at)) = &deterministic_err {
                     wake = wake.min(*at + STALL);
                 }
-                if failures > RETRIES {
+                if saw_empty_icon || failures > RETRIES {
                     wake = wake.min(progress + STALL);
                 }
                 if hedge
@@ -815,8 +899,23 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                     wake = wake.min((last_launch + *gap).max(progress + STALL));
                 }
                 match select(in_flight.next(), async_io::Timer::at(wake)).await {
+                    // 空图标不再补发，也不抢先取消已经在途的有效响应。
+                    Either::Left((Some(Ok(Fetched::EmptyIcon)), _)) => {
+                        if in_flight.is_empty() {
+                            break Fetched::EmptyIcon;
+                        }
+                        saw_empty_icon = true;
+                        no_more_hedge = true;
+                        deterministic_err = None;
+                    }
                     Either::Left((Some(Ok(fetched)), _)) => break fetched,
                     Either::Left((Some(Err(err)), _)) => {
+                        if saw_empty_icon {
+                            if in_flight.is_empty() {
+                                break Fetched::EmptyIcon;
+                            }
+                            continue;
+                        }
                         failures += 1;
                         let deterministic = !is_worth_retry(&err);
                         if !in_flight.is_empty() {
@@ -849,6 +948,9 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                         let now = std::time::Instant::now();
                         let progress = last_progress.get();
                         let stalled = now.saturating_duration_since(progress);
+                        if saw_empty_icon && stalled >= STALL {
+                            break Fetched::EmptyIcon;
+                        }
                         // ① 确定性失败的宽限期到了,且之后在途的尝试没有任何进展 → 报这个 4xx。
                         if let Some((_, at)) = &deterministic_err
                             && now >= *at + STALL
@@ -903,6 +1005,15 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
 
             match fetched {
                 Fetched::Response(resp) => Ok(resp),
+                Fetched::EmptyIcon => {
+                    if let Some(icons) = &empty_icons {
+                        icons
+                            .borrow_mut()
+                            .record(&resp_url, std::time::Instant::now());
+                    }
+                    Ok(Box::new(CachedResponse::new(resp_url, Vec::new()))
+                        as Box<dyn SuccessResponse>)
+                }
                 Fetched::Body {
                     final_url,
                     bytes,
@@ -935,6 +1046,9 @@ impl<N: NavigatorBackend> CachingNavigator<N> {
                         resp.text_encoding = encoding;
                         return Ok(Box::new(resp) as Box<dyn SuccessResponse>);
                     };
+                    if let Some(icons) = &empty_icons {
+                        icons.borrow_mut().clear(&resp_url);
+                    }
                     // 仅获胜请求写入压缩原文，直接复用此前校验得到的展开结果。
                     let prepared = workers::offload(move || {
                         write_cache_atomic(&path, &bytes);
@@ -1443,6 +1557,148 @@ mod hedge_tests {
         fn expected_length(&self) -> Result<Option<u64>, Error> {
             Ok(Some((self.chunks * 1024) as u64))
         }
+    }
+
+    const ICON: &str = "http://mole.61.com/resource/cloth/icon/18110.swf";
+
+    fn icon_nav(name: &str, scripts: Vec<Script>) -> CachingNavigator<MockNav> {
+        let dir = std::env::temp_dir().join(format!("mole-icon-{name}-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        CachingNavigator::new(
+            MockNav {
+                scripts,
+                calls: Default::default(),
+                spawner: None,
+            },
+            dir,
+        )
+    }
+
+    #[test]
+    fn 官服空装扮图标按完整网址短时抑制回源且不落盘() {
+        let nav = icon_nav("versions", vec![Script::Bytes(Vec::new())]);
+        let mut counts = Vec::new();
+        for suffix in ["", "?i0000001", "?i0000002"] {
+            let url = format!("{ICON}{suffix}");
+            for _ in 0..12 {
+                futures::executor::block_on(async {
+                    let resp = nav.fetch(Request::get(url.clone())).await.ok().unwrap();
+                    assert_eq!(resp.url(), url);
+                    assert_eq!(resp.status(), 200);
+                    assert!(resp.body().await.unwrap().is_empty());
+                });
+            }
+            assert!(!nav.cache_path(&url).exists());
+            counts.push(nav.inner.borrow().calls.borrow().len());
+        }
+        std::fs::remove_dir_all(nav.cache_dir).unwrap();
+        assert_eq!(counts, [1, 2, 3]);
+    }
+
+    #[test]
+    fn 空装扮图标的冷却到期后回源且有效缓存立即优先() {
+        let valid = b"nonempty".to_vec();
+        let nav = icon_nav(
+            "recovery",
+            vec![Script::Bytes(Vec::new()), Script::Bytes(valid.clone())],
+        );
+        let path = nav.cache_path(ICON);
+        let fetch = || {
+            futures::executor::block_on(async {
+                let resp = nav.fetch(Request::get(ICON.into())).await.ok().unwrap();
+                resp.body().await.unwrap()
+            })
+        };
+        assert!(fetch().is_empty());
+        let at = nav.empty_icons.borrow().failed_at[ICON];
+        assert!(fetch().is_empty());
+        assert_eq!(nav.empty_icons.borrow().failed_at[ICON], at);
+        nav.empty_icons.borrow_mut().failed_at[ICON] = at - EmptyIcons::TTL;
+        assert_eq!(fetch(), valid);
+        assert!(nav.empty_icons.borrow().failed_at.is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), valid);
+        nav.empty_icons.borrow_mut().record(ICON, Instant::now());
+        assert_eq!(fetch(), valid);
+        assert!(nav.empty_icons.borrow().failed_at.is_empty());
+        assert_eq!(nav.inner.borrow().calls.borrow().len(), 2);
+        std::fs::remove_dir_all(nav.cache_dir).unwrap();
+    }
+
+    #[test]
+    fn 空装扮图标按实测时间回放且九十秒整恢复回源() {
+        let mut icons = EmptyIcons::default();
+        let start = Instant::now();
+        let mut calls = Vec::new();
+        for ms in [0, 664580, 735510, 806300, 882670, 1065330, 1137160, 1175750] {
+            let now = start + MS(ms);
+            if !icons.suppressed(ICON, now) {
+                calls.push(ms);
+                icons.record(ICON, now);
+            }
+        }
+        assert_eq!(calls, [0, 664580, 806300, 1065330, 1175750]);
+        let last = icons.failed_at[ICON];
+        assert!(icons.suppressed(ICON, last + MS(89999)));
+        assert!(!icons.suppressed(ICON, last + MS(90000)));
+    }
+
+    #[test]
+    fn 空装扮图标仅限官服静态请求且条目有上限() {
+        for url in [
+            "http://mole.61player.com/resource/cloth/icon/18110.swf",
+            "http://mole.61.com:8080/resource/cloth/icon/18110.swf",
+            "http://mole.61.com/resource/cloth/icon/18110.swf?user=1",
+            "http://mole.61.com/resource/cloth/icon/18110.swf?i0000001&v=2",
+            "http://mole.61.com/resource/cloth/icon/12345678901.swf",
+            "http://mole.61.com/resource/cloth/icon/unlisted.swf",
+            "http://mole.61.com/resource/cloth/18110.swf",
+            "http://mole.61.com/Client.swf",
+        ] {
+            assert!(!EmptyIcons::accepts(&Url::parse(url).unwrap()), "{url}");
+        }
+        let nav = icon_nav("requests", vec![Script::Bytes(Vec::new())]);
+        nav.empty_icons.borrow_mut().record(ICON, Instant::now());
+        let mut headers = Request::get(ICON.into());
+        headers.set_headers(IndexMap::from([("Range".into(), "bytes=0-0".into())]));
+        let mut body = Request::get(ICON.into());
+        body.set_body((vec![1], "text/plain".into()));
+        for request in [headers, body, Request::post(ICON.into(), None)] {
+            assert!(futures::executor::block_on(nav.fetch(request)).is_ok());
+        }
+        assert_eq!(nav.inner.borrow().calls.borrow().len(), 3);
+        let mut icons = nav.empty_icons.borrow_mut();
+        for id in 0..EmptyIcons::LIMIT {
+            icons.record(
+                &format!("http://mole.61.com/resource/cloth/icon/{id}.swf"),
+                Instant::now(),
+            );
+        }
+        assert_eq!(icons.failed_at.len(), EmptyIcons::LIMIT);
+        assert!(!icons.failed_at.contains_key(ICON));
+        std::fs::remove_dir_all(nav.cache_dir).unwrap();
+    }
+
+    #[test]
+    fn 空装扮图标副本不抢先取消有效正文且等待有上限() {
+        let empty = Script::Bytes(Vec::new());
+        let (ok, len, calls, _) = run(
+            vec![
+                Script::Ok {
+                    header: MS(2900),
+                    chunks: 1,
+                    gap: Duration::ZERO,
+                },
+                empty.clone(),
+            ],
+            "resource/cloth/icon/18110.swf",
+        );
+        assert_eq!((ok, len, calls.len()), (true, 1024, 2));
+        let (ok, calls) = run_with_timeout(
+            vec![Script::Hang, empty],
+            "resource/cloth/icon/18110.swf",
+            Duration::from_secs(8),
+        );
+        assert_eq!((ok, calls.len()), (Some(true), 2));
     }
 
     #[test]
