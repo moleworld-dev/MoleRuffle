@@ -273,6 +273,8 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_FULLSCREEN",
     "MOLE_WORLD_EDGES",
     "MOLE_MAP_HOT",
+    "MOLE_SCENE_BACKDROP",
+    "MOLE_GC_TIMING",
     "MOLE_IOS_AUTOFILL",
     "MOLE_IOS_HUD",
     "MOLE_PAD_OPEN",

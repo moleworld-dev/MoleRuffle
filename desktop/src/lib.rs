@@ -664,6 +664,8 @@ impl App {
         let player = builder.build();
         {
             let mut p = player.lock().expect("player lock");
+            #[cfg(target_os = "ios")]
+            p.set_gc_timing(std::env::var("MOLE_GC_TIMING").as_deref() != Ok("0"));
             p.set_viewport_dimensions(ViewportDimensions {
                 width,
                 height,
@@ -1319,10 +1321,18 @@ impl App {
         let window = self.perf_window_start.elapsed();
         if window >= Duration::from_secs(2) && self.perf_render_n > 0 {
             let window_fps = self.perf_render_n as f64 / window.as_secs_f64();
+            let thermal = ios_debug_hud::thermal_state();
+            let gc = match self.with_player(Player::take_gc_timing).flatten() {
+                Some((calls, total, peak)) => format!(
+                    "调用{calls} 总{:.2}ms 峰{:.2}ms",
+                    total.as_secs_f64() * 1000.0, peak.as_secs_f64() * 1000.0
+                ),
+                None => "未计时".into(),
+            };
             let render = self.perf_render_stats();
             self.perf_window_start = Instant::now();
             tracing::info!(
-                "[perf] FPS {window_fps:>4.0} | {render} | 对冲 {} | 足迹 {foot}MB 余量 {avail}MB",
+                "[perf] FPS {window_fps:>4.0} | {render} | 对冲 {} | 足迹 {foot}MB 余量 {avail}MB | 热状态 {thermal} | GC {gc}",
                 mole::cache::hedge_summary()
             );
         }
