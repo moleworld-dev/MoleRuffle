@@ -141,6 +141,8 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         // 限制离屏读回缓冲，逐帧释放长时间未复用的纹理尺寸。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         set_default("MOLE_COLD_POOL", "1");
+        // 空 LoaderInfo 查询不创建资源库，独立图片库随其应用域回收。
+        set_default("MOLE_IMAGE_LIBRARY_GC", "1");
         // 官服地图弹窗反复定义数百个矢量形状，移动端只在首次绘制时拼接路径。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if server::selected().id == server::OFFICIAL.id {
@@ -236,6 +238,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_BITMAP_GC",
     "MOLE_CACHE_GC",
     "MOLE_SCENE_GC",
+    "MOLE_IMAGE_LIBRARY_GC",
     "MOLE_SCENE_LIFETIME",
     "MOLE_PANEL_LIFETIME",
     "MOLE_TASK_LIFETIME",
