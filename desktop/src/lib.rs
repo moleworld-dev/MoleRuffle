@@ -956,27 +956,25 @@ impl App {
     #[cfg(not(target_os = "ios"))]
     fn relayout_overlays(&mut self) {}
 
-    /// 主动回收内存(内存守卫 / 系统内存告警 / 进后台 三条路径共用)。
-    ///
-    /// 三步缺一不可:
-    /// ① `force_gc` 两轮完整 GC —— 死场景的解码位图、子 SWF 库(`Arc<SwfMovie>`→movie_library)、
-    ///    位图句柄/网格全靠 GC 收走才释放;gc-arena 默认起搏"看不见"这些外部字节,几乎不主动收,
-    ///    这正是"越玩越大"的主因。
-    /// ② 清纹理池 —— `set_viewport_dimensions`(同尺寸)会重建 `TexturePool`,放掉跨帧累积的离屏
-    ///    纹理(实测量级 ~1GB)。这是目前唯一的清池入口。
-    /// ③ `relieve_malloc_pressure` —— ①②只是 `free()`,页仍留在 libmalloc free list 里,**照样计入
-    ///    `phys_footprint`(jetsam 的判杀口径)**。不做这一步会出现"回收了几百 MB 但足迹不降"、
-    ///    守卫看着没用也真救不回余量。
-    /// [内存分类]:把物理足迹拆成 GPU(Metal 设备总分配)/ CPU 堆(malloc 在用)/ 其余三块,
-    /// 并列出 GPU 里各类缓存、堆里 GC 对象与存活的影片 / 库个数。切场景时哪一类在涨,一看便知。
+    /// 任务足迹、设备分配与堆分配口径不同，分别观测。每次只读一次任务信息。
     fn log_mem_breakdown(&mut self) {
         use std::sync::atomic::Ordering::Relaxed;
         let mb = |bytes: u64| bytes / (1024 * 1024);
         let ev = &ruffle_render::evict::GPU_GAUGES;
-        let foot = mole::mem::footprint_mb().unwrap_or(0);
-        let gpu = gpu_allocated_mb().unwrap_or(0);
+        let Some(mole::mem::VmSample {
+            footprint: foot,
+            resident,
+            internal,
+            compressed,
+            reusable,
+        }) = mole::mem::vm_sample() else {
+            tracing::info!("[内存分类] 系统任务用量不可用");
+            return;
+        };
+        let gpu = gpu_allocated_mb()
+            .filter(|&v| v > 0)
+            .map_or_else(|| "未知".to_owned(), |v| v.to_string());
         let heap = mole::mem::malloc_in_use_mb();
-        let rest = foot as i64 - gpu as i64 - heap as i64;
         let lib_bitmaps = mb(ruffle_render::evict::RESIDENT_BYTES.load(Relaxed));
         let lib_count = ruffle_render::evict::RESIDENT_TEXTURES.load(Relaxed);
         let mesh_count = ruffle_render::evict::MESH_LIVE[0].load(Relaxed);
@@ -991,7 +989,7 @@ impl App {
             })
             .unwrap_or_default();
         tracing::info!(
-            "[内存分类] 足迹 {foot}MB = GPU {gpu} + 堆 {heap} + 其余 {rest} | GPU 内:库位图 {lib_bitmaps}({lib_count}张) 缓存位图 {cab} 网格 {mesh}({mesh_count}个) 离屏池闲置 {} 复用池 {} 烘焙 {} 脏矩形 {} | 堆内:GC {}MB({gc_objects}个对象) 影片 {movies}个/{movie_mb}MB 库 {libraries}个 动态位图字节 {pixels:?}",
+            "[内存分类] 足迹 {foot}MB | 常驻 {resident} 内部 {internal} 压缩 {compressed} 可复用 {reusable} | GPU {gpu} 堆 {heap} | GPU 内:库位图 {lib_bitmaps}({lib_count}张) 缓存位图 {cab} 网格 {mesh}({mesh_count}个) 离屏池闲置 {} 复用池 {} 烘焙 {} 脏矩形 {} | 堆内:GC {}MB({gc_objects}个对象) 影片 {movies}个/{movie_mb}MB 库 {libraries}个 动态位图字节 {pixels:?}",
             mb(ev[0].load(Relaxed)),
             mb(ev[1].load(Relaxed)),
             mb(ev[2].load(Relaxed)),
@@ -1163,6 +1161,8 @@ impl App {
         std::process::exit(0);
     }
 
+    /// 在内存告警、余量不足或退到后台时回收不可达对象、重置离屏池并请求分配器归还空闲页。
+    /// 释放的逻辑字节、实际归还量与任务足迹降幅可能不同。
     fn reclaim_memory(&mut self, reason: &str) {
         let Some(w) = self.window.clone() else { return };
         let before = mole::mem::footprint_mb().unwrap_or(0);

@@ -1,11 +1,20 @@
 //! 运行时内存观测(主要给 iOS):看 app 实际内存足迹 + 距 jetsam 内存墙还剩多少余量。
-//! 桌面端无 jetsam 墙,两个函数都返回 None(调用方据此跳过)。
+//! macOS 同样能读取任务用量，只有 iOS 能查询应用可用余量。
 //!
 //! - [`available_mb`]:`os_proc_available_memory()`——本进程被 jetsam 杀掉前还能再用多少字节。
 //!   这是 Apple 官方"距内存墙余量"API,**会自动反映 increased-memory-limit entitlement 抬高后的新上限**,
 //!   所以也用它来验证 entitlement 是否真生效(没生效 ≈ 默认 ~3.4GB,生效 ≈ ~9GB)。
-//! - [`footprint_mb`]:`task_vm_info.phys_footprint`——与 Xcode/Jetsam 完全同口径的内存足迹
-//!   (常驻 + 压缩 + IOKit),即 JetsamEvent 里那个被拿来跟上限比较的 rpages 折算值。
+//! - [`vm_sample`] 一次系统调用获取同一时刻的多项指标。各项存在重叠，不能相加推断总占用。
+
+/// 同一时刻的任务内存统计，各项单位均为 MiB。
+#[derive(Debug, Clone, Copy)]
+pub struct VmSample {
+    pub footprint: u64,
+    pub resident: u64,
+    pub internal: u64,
+    pub compressed: u64,
+    pub reusable: u64,
+}
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod imp {
@@ -62,9 +71,10 @@ mod imp {
         None
     }
 
-    pub fn footprint_mb() -> Option<u64> {
+    pub fn vm_sample() -> Option<super::VmSample> {
         let mut info = TaskVmInfo::default();
         let mut count = (core::mem::size_of::<TaskVmInfo>() / core::mem::size_of::<i32>()) as u32;
+        let expected = count;
         let kr = unsafe {
             task_info(
                 mach_task_self_,
@@ -73,7 +83,14 @@ mod imp {
                 &mut count,
             )
         };
-        (kr == 0).then_some(info.phys_footprint / (1024 * 1024))
+        const MIB: u64 = 1024 * 1024;
+        (kr == 0 && count >= expected).then_some(super::VmSample {
+            footprint: info.phys_footprint / MIB,
+            resident: info.resident_size / MIB,
+            internal: info.internal / MIB,
+            compressed: info.compressed / MIB,
+            reusable: info.reusable / MIB,
+        })
     }
 }
 
@@ -82,12 +99,16 @@ mod imp {
     pub fn available_mb() -> Option<u64> {
         None
     }
-    pub fn footprint_mb() -> Option<u64> {
+    pub fn vm_sample() -> Option<super::VmSample> {
         None
     }
 }
 
-pub use imp::{available_mb, footprint_mb};
+pub use imp::{available_mb, vm_sample};
+
+pub fn footprint_mb() -> Option<u64> {
+    vm_sample().map(|sample| sample.footprint)
+}
 
 /// 设备总物理内存(MB)。苹果平台用 sysctl，安卓读取内核统计，无法获取时返回 0。
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -229,7 +250,7 @@ pub fn relieve_malloc_pressure() -> u64 {
 }
 
 /// 所有 malloc zone 当前在用的字节数(MB)。`malloc_zone_statistics(NULL, …)` 汇总全部 zone,
-/// 是"CPU 堆"这一块的口径(足迹里减掉它和 GPU 分配,剩下的是映射文件、栈、驱动私有内存等)。
+/// 这是分配器报告的逻辑字节数，与物理足迹并非同一口径。
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 pub fn malloc_in_use_mb() -> u64 {
     use std::os::raw::c_void;

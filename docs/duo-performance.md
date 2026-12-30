@@ -253,3 +253,16 @@ cargo +stable test --manifest-path vendor/gc-arena/Cargo.toml -j2 --test debt_li
 cd ../MoleRuffle
 MOLE_FAST_CONSTRUCT=1 MOLE_IMAGE_LIBRARY_GC=1 cargo +stable test --locked -j2 -p moleruffle-desktop --test mobile_player --test image_lifetime
 ```
+
+## 2026-12-30 切图时的内存读数校正
+
+官服模拟器在小游戏后往返东部游乐场和城堡。旧版首批 92 条分类中有 29 条算出负的“其余”，最低为 −153 MiB。设备分配、分配器在用字节和任务足迹不是一组互斥的分类。新日志不再计算差额。取不到有效 Metal 数值时写“未知”。汇总兼容旧日志，缺测的值不参与中位数。
+
+同一进程相隔 506 毫秒的两次任务采样，单位为 MiB。
+
+| 采样 | 足迹 | 常驻 | 内部 | 压缩 | 可复用 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 前 | 638.8 | 1052.1 | 506.1 | 130.5 | 326.2 |
+| 后 | 747.0 | 1015.2 | 614.2 | 130.6 | 181.2 |
+
+这段的内部用量上升与可复用页减少同时发生，常驻量反而下降。单独一次足迹跳变无法定性为泄漏。原来 174 MiB 的增长没有同一时间的系统分类，不能用新样本反推。比较应使用同一进程、同一场景，在相同回收条件下对照多轮趋势和仍存活的对象。回归命令为 `python3 -B ios/tests/test_memory_log.py`，包含新旧混合和纯内存日志。

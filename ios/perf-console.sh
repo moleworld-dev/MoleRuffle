@@ -23,7 +23,8 @@ from datetime import datetime
 memory = []
 domains = Counter()
 pattern = re.compile(
-    r"足迹 (\d+)MB = GPU (\d+) \+ 堆 (\d+) \+ 其余 (-?\d+).*?"
+    r"足迹 (\d+)MB (?:= GPU (\d+) \+ 堆 (\d+) \+ 其余 -?\d+|"
+    r"\| 常驻 (\d+) 内部 (\d+) 压缩 (\d+) 可复用 (\d+) \| GPU (未知|\d+) 堆 (\d+)).*?"
     r"库位图 (\d+)\(\d+张\) 缓存位图 (\d+) 网格 (\d+)\((\d+)个\) "
     r"离屏池闲置 (\d+) 复用池 (\d+) 烘焙 (\d+) 脏矩形 (\d+).*?"
     r"GC (\d+)MB\((\d+)个对象\) 影片 (\d+)个/(\d+)MB 库 (\d+)个"
@@ -37,29 +38,40 @@ for line in open(sys.argv[1], errors="replace"):
     stamp = re.search(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", line)
     match = pattern.search(line)
     if stamp and match:
-        memory.append((datetime.fromisoformat(stamp[0]), tuple(map(int, match.groups()))))
+        foot, old_gpu, old_heap, rss, internal, compressed, reusable, gpu, heap, *rest = match.groups()
+        # 早期客户端将缺失的设备读数写成 0。旧的“其余”是由不可相减的指标计算的。
+        gpu = old_gpu or gpu
+        values = (foot, None if gpu in ("0", "未知") else gpu, old_heap or heap,
+                  rss, internal, compressed, reusable, *rest)
+        memory.append((datetime.fromisoformat(stamp[0]), tuple(int(v) if v else None for v in values)))
 if domains:
     print("影片加载次数（同一场景可能加载多部影片）")
     for label, count in domains.items():
         print(f"  {label} {count}")
 if memory:
-    names = "足迹 显存 堆 其余 库位图 缓存位图 网格 网格数 离屏池闲置 复用池 烘焙 脏矩形 回收堆 对象数 影片数 影片大小 库数".split()
+    names = "足迹 显存 堆 常驻 内部 压缩 可复用 库位图 缓存位图 网格 网格数 离屏池闲置 复用池 烘焙 脏矩形 回收堆 对象数 影片数 影片大小 库数".split()
     start = memory[0][0]
     minutes = (memory[-1][0] - start).total_seconds() / 60
-    print(f"内存分类共 {len(memory)} 次，跨度 {minutes:.1f} 分钟。除数量外单位均为 MB")
+    print(f"内存分类共 {len(memory)} 次，跨度 {minutes:.1f} 分钟。除数量外单位均为 MiB")
     for name, values in zip(names, zip(*(row for _, row in memory))):
+        values = [v for v in values if v is not None]
+        if not values:
+            continue
         print(f"  {name}　首次 {values[0]}　末次 {values[-1]}　变化 {values[-1]-values[0]:+d}　峰值 {max(values)}")
     groups = defaultdict(list)
     for timestamp, row in memory:
         groups[int((timestamp - start).total_seconds() // 300)].append(row)
     print("每五分钟中位数（含加载及恢复过程，请对照同一场景复访时刻）")
     for group, samples in sorted(groups.items()):
-        fields = "　".join(f"{names[i]} {st.median(row[i] for row in samples):g}" for i in (0, 1, 2, 5, 7, 13, 14, 16))
+        fields = "　".join(f"{name} {st.median(valid):g}"
+                          for name, column in zip(names, zip(*samples))
+                          if name in "足迹 显存 堆 常驻 内部 压缩 可复用 缓存位图 网格数 对象数 影片数 库数".split()
+                          if (valid := [v for v in column if v is not None]))
         print(f"  {group*5} 至 {(group+1)*5} 分钟　{len(samples)} 次　{fields}")
     if minutes < 30:
         print("采样不足 30 分钟，不能用于长时间稳定性验收。")
 if not rows:
-    sys.exit("日志里没有 [perf] 行")
+    sys.exit(0 if memory else "日志里没有 [perf] 行")
 print(f"共 {len(rows)} 个统计窗口(约每 2 秒一个)")
 for name, idx in (("render 均值 ms", 1), ("单帧峰值 ms", 2), ("每帧通道", 3), ("每帧绘制", 6)):
     vals = [float(r[idx]) for r in rows]
