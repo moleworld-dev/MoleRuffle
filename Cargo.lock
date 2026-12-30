@@ -2655,6 +2655,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "futures",
+ "gc-arena",
  "jni 0.21.1",
  "log",
  "metal",

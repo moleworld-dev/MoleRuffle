@@ -168,6 +168,8 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
             set_default("MOLE_FAST_SCRIPTS", "1");
             // 仅在启用移动端提前回收的播放器中生效。高压时增加每次回收步数。
             set_default("MOLE_GC_SLICE", "1");
+            // 仅在低内存分片回收且已清掉旧预览键时追加有限的收集工作。
+            set_default("MOLE_BAG_GC", "1");
         }
         // 官服重复进图时避免重建完全相同的纯矢量网格。其他宿主保留显式选择。
         #[cfg(target_os = "ios")]
@@ -277,6 +279,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_SCENE_LIFETIME",
     "MOLE_PANEL_LIFETIME",
     "MOLE_BAG_ATTACH",
+    "MOLE_BAG_GC",
     "MOLE_TASK_LIFETIME",
     "MOLE_TAIL_LIFETIME",
     "MOLE_TAIL_RECHECK",

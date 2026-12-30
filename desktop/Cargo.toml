@@ -83,3 +83,7 @@ ndk-context = "0.1"
 
 [build-dependencies]
 cc = "1.2"
+
+[dev-dependencies]
+# 复用引擎的同一份 GC，仅用于构造常驻对象的离线压力样例。
+gc-arena = { path = "../../ruffle-fork/vendor/gc-arena" }

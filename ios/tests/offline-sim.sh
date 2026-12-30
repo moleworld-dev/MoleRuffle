@@ -48,6 +48,7 @@ run_case() {
     xcrun simctl spawn "$udid" "$work/$test_bin" --test-threads=1 --nocapture "$@"
 }
 export SIMCTL_CHILD_MOLE_GC_SLICE=1 SIMCTL_CHILD_MOLE_GC_TIME_SLICE=0
+export SIMCTL_CHILD_MOLE_BAG_GC=0
 export SIMCTL_CHILD_MOLE_BAG_ATTACH=1 SIMCTL_CHILD_MOLE_IDLE_CAB=1
 export SIMCTL_CHILD_MOLE_SCENE_GC=1 SIMCTL_CHILD_MOLE_DETACHED_LOADER_INFO=1
 export SIMCTL_CHILD_MOLE_FAST_SCRIPTS=1 SIMCTL_CHILD_MOLE_FAST_CONSTRUCT=1
@@ -58,6 +59,22 @@ for mode in 0 1; do
     run_case scene_cycle
     run_case delayed_bag --include-ignored
 done
+# 场景索引固定开启，仅改变背包回收提示。比较同一二进制、同一批预览的峰值。
+for mode in 0 1; do
+    echo "背包回收提示 MOLE_BAG_GC=$mode"
+    export SIMCTL_CHILD_MOLE_BAG_GC="$mode"
+    run_case delayed_bag --ignored natural_collection 2>&1 | tee "$work/peak$mode"
+done
+python3 - "$work" <<'CHECK'
+import pathlib, re, sys
+def peak(mode):
+    data = (pathlib.Path(sys.argv[1]) / f"peak{mode}").read_text()
+    return tuple(map(int, re.search(r"峰值 (\d+) 库、(\d+) 字节", data).groups()))
+before, after = peak(0), peak(1)
+if not all(b < a for a, b in zip(before, after)):
+    sys.exit(f"千轮背包的库数和堆峰值未同时下降 {before} → {after}")
+print(f"千轮背包峰值（库数，堆字节）{before} → {after}")
+CHECK
 run_case mobile_player
 if [[ -n "${MOLE_DEFEND_DIR:-}" ]]; then
     run_case mobile_player --ignored official_detached

@@ -79,6 +79,30 @@ fn exercise(loaded: bool, rounds: usize, natural: bool) {
         .with_navigator(navigator)
         .with_log(events.clone())
         .build();
+    // 模拟原始记录中约 73.7 万个常驻对象。使用多个小根，避免把整批
+    // 指针追踪合并为不可切分的一次操作。各组句柄由宿主保留至最终取样。
+    let resident = if natural && std::env::var("MOLE_TEST_RESIDENT").as_deref() == Ok("1") {
+        use gc_arena::{DynamicRoot, Gc, Rootable, Static};
+        type Group = DynamicRoot<Rootable![Vec<Gc<'_, Static<[u8; 72]>>>]>;
+        let mut p = player.lock().unwrap();
+        let roots: Vec<Group> = p.mutate_with_update_context(|ctx| {
+            let mc = ctx.gc();
+            (0..2780)
+                .map(|_| {
+                    let nodes = (0..256)
+                        .map(|_| Gc::new(mc, Static([0u8; 72])))
+                        .collect::<Vec<_>>();
+                    ctx.dynamic_root.stash(mc, Gc::new(mc, nodes))
+                })
+                .collect()
+        });
+        p.force_gc();
+        eprintln!("常驻对象起点 {:?}", p.gc_stats());
+        assert!(p.gc_stats().0 >= 2780 * 256);
+        Some(roots)
+    } else {
+        None
+    };
     let mut samples = vec![];
     let mut ticks = Vec::new();
     for _ in 0..rounds * 30 {
@@ -131,6 +155,9 @@ fn exercise(loaded: bool, rounds: usize, natural: bool) {
             ticks[ticks.len() * 99 / 100]
         );
         assert_eq!(final_count, 7);
+        if resident.is_some() {
+            assert!(p.gc_stats().0 >= 2780 * 256);
+        }
         // 无回收时每轮新增五个库。前后两段都必须观察到自然回收。
         for section in samples.chunks_exact(rounds / 2) {
             assert!(section.windows(2).any(|s| s[1].1 < s[0].1));
