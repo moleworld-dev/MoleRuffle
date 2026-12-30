@@ -150,6 +150,8 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if server::selected().id == server::OFFICIAL.id {
             set_default("MOLE_VECTOR_STATE", "1");
+            // 保持嵌套跳帧次序，省掉已构造叶节点的重复构造检查。
+            set_default("MOLE_FAST_CONSTRUCT", "1");
         }
         // 官服重复进图时避免重建完全相同的纯矢量网格。其他宿主保留显式选择。
         #[cfg(target_os = "ios")]
@@ -257,6 +259,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_XFORM_64K",
     "MOLE_LAZY_SHAPE",
     "MOLE_VECTOR_STATE",
+    "MOLE_FAST_CONSTRUCT",
     "MOLE_REVISIT_MESH",
     "MOLE_LAYERED_MESH",
     "MOLE_BITMAP_PREDECODE",
