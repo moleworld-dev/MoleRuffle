@@ -35,7 +35,11 @@ fn play(name: &str, frames: usize) -> Vec<String> {
     let events = Events::default();
     let player = PlayerBuilder::new()
         .with_scene_library_gc(true)
-        .with_mole_scene_lifetime(matches!(name, "ReplaceViews.swf" | "Task.swf"))
+        .with_mole_scene_lifetime(matches!(
+            name,
+            "ReplaceViews.swf" | "Task.swf" | "PeopleManageView.swf"
+        ))
+        .with_mole_tail_lifetime(std::env::var("MOLE_TAIL_LIFETIME").as_deref() != Ok("0"))
         .with_mole_task_lifetime(std::env::var("MOLE_TASK_LIFETIME").as_deref() != Ok("0"))
         .with_mole_panel_lifetime(std::env::var("MOLE_PANEL_LIFETIME").as_deref() != Ok("0"))
         .with_deferred_script_goto(std::env::var("MOLE_DEFER_GOTO").as_deref() != Ok("0"))
@@ -148,5 +152,13 @@ fn repeated_task_xml_keeps_progress_and_distinct_batches() {
             "binary=2 positions=1,2",
             "mutated=4"
         ]
+    );
+}
+
+#[test]
+fn replaced_character_buttons_preserve_live_and_unrelated_callbacks() {
+    assert_eq!(
+        play("PeopleManageView.swf", 4),
+        ["detached=3,3", "retired=4,4", "current=3,3", "attached=6"]
     );
 }

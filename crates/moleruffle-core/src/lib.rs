@@ -234,6 +234,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_SCENE_LIFETIME",
     "MOLE_PANEL_LIFETIME",
     "MOLE_TASK_LIFETIME",
+    "MOLE_TAIL_LIFETIME",
     "MOLE_SHARE_LIBRARY_BITMAPS",
     "MOLE_IDLE_MESH_GC",
     "MOLE_DIRTY_RECT",
@@ -326,6 +327,7 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
                 && std::env::var("MOLE_SCENE_LIFETIME").as_deref() != Ok("0"),
         )
         .with_mole_panel_lifetime(std::env::var("MOLE_PANEL_LIFETIME").as_deref() != Ok("0"))
+        .with_mole_tail_lifetime(std::env::var("MOLE_TAIL_LIFETIME").as_deref() != Ok("0"))
         .with_mole_task_lifetime(std::env::var("MOLE_TASK_LIFETIME").as_deref() != Ok("0"))
         .with_shared_library_bitmaps(share_bitmaps)
         .with_idle_mesh_gc(idle_mesh_gc)

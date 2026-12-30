@@ -11,10 +11,13 @@ abc = max(root.glob("target/*/build/ruffle_core-*/out/playerglobal_import.abc"),
           key=lambda file: file.stat().st_mtime)
 with tempfile.TemporaryDirectory() as temp:
     for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy", "Detached", "DetachedChild", "NestedGoto",
-                 "Map_10015", "BagViewPanel", "ReplaceViews", "Task"):
+                 "Map_10015", "BagViewPanel", "ReplaceViews", "Task", "PeopleManageView"):
         source = Path(temp, name + ".as")
         source.write_bytes((here / source.name).read_bytes())
-        symbol_name = "com.mole.app.task.Task" if name == "Task" else name
+        symbol_name = {
+            "Task": "com.mole.app.task.Task",
+            "PeopleManageView": "com.view.PeopleView.PeopleManageView",
+        }.get(name, name)
         subprocess.run(["java", "-XX:ActiveProcessorCount=1", "-classpath", jar,
                         "macromedia.asc.embedding.Main", "-AS3", "-import", abc,
                         "-swf", f"{symbol_name},64,64,24", source.name], cwd=temp, check=True)
