@@ -275,6 +275,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_TAIL_RECHECK",
     "MOLE_SHARE_LIBRARY_BITMAPS",
     "MOLE_IDLE_MESH_GC",
+    "MOLE_IDLE_CAB",
     "MOLE_DIRTY_RECT",
     "MOLE_INTERP_BUDGET",
     "MOLE_CAB_MEMO",
@@ -340,6 +341,12 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let mobile_gc = false;
     let scene_gc = std::env::var("MOLE_SCENE_GC").as_deref() != Ok("0");
+    // 只清理脱离显示树的绘制目标，保留脚本对象和同帧重挂的控件。
+    let detached_cache_gc = match std::env::var("MOLE_IDLE_CAB").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => cfg!(any(target_os = "ios", target_os = "android")),
+    };
     let idle_mesh_gc = match std::env::var("MOLE_IDLE_MESH_GC").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
@@ -374,6 +381,7 @@ pub fn apply_mole_settings(builder: PlayerBuilder) -> PlayerBuilder {
         .with_mole_task_lifetime(std::env::var("MOLE_TASK_LIFETIME").as_deref() != Ok("0"))
         .with_shared_library_bitmaps(share_bitmaps)
         .with_idle_mesh_gc(idle_mesh_gc)
+        .with_detached_cache_gc(detached_cache_gc)
         .with_deferred_script_goto(
             server::selected().id == server::OFFICIAL.id
                 && std::env::var("MOLE_DEFER_GOTO").as_deref() != Ok("0"),
