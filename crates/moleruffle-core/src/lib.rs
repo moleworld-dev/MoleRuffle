@@ -148,6 +148,9 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         // 排队只保留位图弱引用，工作线程解码时共享只读压缩数据。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         set_default("MOLE_SHARED_PREDECODE", "1");
+        // 缓存工作线程已展开的影片直接交给解析器，避免主线程再分配整份数据。
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        set_default("MOLE_OWNED_FWS", "1");
         // 限制离屏读回缓冲，逐帧释放长时间未复用的纹理尺寸。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         set_default("MOLE_COLD_POOL", "1");
@@ -248,6 +251,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_COLD_POOL",
     "MOLE_MOBILE_GC",
     "MOLE_GC_SLICE",
+    "MOLE_OWNED_FWS",
     "MOLE_GC_TIME_SLICE",
     "MOLE_GC_BATCH_SWEEP",
     "MOLE_DELAY_RESOLVE",
