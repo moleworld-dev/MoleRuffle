@@ -160,6 +160,8 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if server::selected().id == server::OFFICIAL.id {
             set_default("MOLE_VECTOR_STATE", "1");
+            // 仅在独立影片库实际析构后扫描弱索引。
+            set_default("MOLE_SCENE_PRUNE", "1");
             // 保持嵌套跳帧次序，省掉已构造叶节点的重复构造检查。
             set_default("MOLE_FAST_CONSTRUCT", "1");
             // 只跳过没有子级、待执行脚本或排队跳转的叶节点。
@@ -249,6 +251,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_DISCONNECT_UI",
     "MOLE_MOBILE_POOL",
     "MOLE_PRESSURE_CACHE",
+    "MOLE_SCENE_PRUNE",
     "MOLE_ANDROID_FRAME_PACING",
     "MOLE_ANDROID_SPLIT_BACKENDS",
     "MOLE_COLD_POOL",
