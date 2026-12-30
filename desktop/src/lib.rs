@@ -1226,6 +1226,7 @@ impl App {
         }
         self.kbd_on = false;
         self.native_login = false;
+        mole::paste_bridge::clear();
         self.kbd = None;
         self.disconnect = Default::default();
         self.root_retry = Default::default();
@@ -1576,6 +1577,7 @@ impl ApplicationHandler<UserEvent> for App {
             {
                 self.frame_gap = None;
             }
+            mole::paste_bridge::clear();
             tracing::info!("iOS 场景暂停");
         }
         enter_runtime!(self);
@@ -2017,14 +2019,14 @@ impl ApplicationHandler<UserEvent> for App {
         }
         // iOS:UIPasteControl 授权投递后,这里发一次 TextControl::Paste 让 Ruffle 取 clipboard_content
         #[cfg(target_os = "ios")]
-        if mole::paste_bridge::take_pending() {
+        mole::paste_bridge::dispatch(self.kbd_on && !self.native_login, || {
             self.with_player(|p| {
                 p.handle_event(PlayerEvent::TextControl {
                     code: ruffle_core::events::TextControlCode::Paste,
                 })
             });
             tracing::info!("UIPasteControl→粘贴已注入");
-        }
+        });
         // 帧率锁定 + 脏标记:按 SWF 帧率 tick,只在内容真变化(needs_render)时请求重绘,然后睡到下一帧。
         // 摩尔庄园 ~24-30fps,屏幕 60Hz 时这砍掉约一半 GPU/发热;挂机/对话框近乎 0 重绘。
         let now = Instant::now();

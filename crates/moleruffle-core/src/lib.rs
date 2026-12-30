@@ -941,10 +941,15 @@ impl UiBackend for MoleUiBackend {
         Vec::new()
     }
     fn open_virtual_keyboard(&self) {
+        // 在两个可编辑文本框间切换时，可能只收到打开通知。
+        #[cfg(target_os = "ios")]
+        paste_bridge::clear();
         // Flash 文本框聚焦:请求弹软键盘(平台壳轮询 keyboard_flag 去 set_ime_allowed)
         self.kbd.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     fn close_virtual_keyboard(&self) {
+        #[cfg(target_os = "ios")]
+        paste_bridge::clear();
         self.kbd.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     fn language(&self) -> LanguageIdentifier {
@@ -972,42 +977,8 @@ impl UiBackend for MoleUiBackend {
     }
 }
 
-/// iOS 粘贴桥:UIPasteControl(系统授权的粘贴按钮)点击后,平台壳把读到的文本经此送进来,
-/// `clipboard_content` 优先返回它,从而绕过 iOS16+ 对程序化读剪贴板的隐私拦截(不弹窗)。
-#[cfg(target_os = "ios")]
-pub mod paste_bridge {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    static BUF: Mutex<Option<String>> = Mutex::new(None);
-    static PENDING: AtomicBool = AtomicBool::new(false);
-
-    /// UIPasteControl 授权后投递的文本(置缓冲 + 置“待粘贴”标志)。
-    pub fn deliver(text: String) {
-        if let Ok(mut b) = BUF.lock() {
-            *b = Some(text);
-        }
-        PENDING.store(true, Ordering::Relaxed);
-    }
-
-    /// 平台壳轮询:为 true 时该发一次 TextControl::Paste(消费标志)。
-    pub fn take_pending() -> bool {
-        PENDING.swap(false, Ordering::Relaxed)
-    }
-
-    /// clipboard_content 偷看缓冲(不消费;粘贴的 gate 与实际插入会各读一次)。
-    pub fn peek() -> Option<String> {
-        BUF.lock().ok().and_then(|b| b.clone())
-    }
-
-    /// 文本框失焦时清掉,避免下次同 app 粘贴拿到陈旧内容。
-    pub fn clear() {
-        if let Ok(mut b) = BUF.lock() {
-            *b = None;
-        }
-        PENDING.store(false, Ordering::Relaxed);
-    }
-}
+#[cfg(any(target_os = "ios", test))]
+pub mod paste_bridge;
 
 /// iOS 系统剪贴板(UIPasteboard)。让游戏内的复制/粘贴与 iOS 系统剪贴板互通——
 /// 比如登录时可粘贴从密码管理器复制的账号密码。
