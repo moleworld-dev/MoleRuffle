@@ -58,6 +58,8 @@ mod ios_scene;
 mod ios_textbar;
 #[cfg(any(target_os = "ios", test))]
 mod ios_pacing;
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+mod ios_frame_gap;
 mod keymap;
 mod pointer;
 /// 虚拟手柄自适应布局(纯函数;iOS 用,安卓壳按此移植;桌面仅跑单测)。
@@ -113,6 +115,8 @@ struct App {
     last_tick: Instant,
     #[cfg(target_os = "ios")]
     display_clock: ios_pacing::DisplayClock,
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    frame_gap: Option<ios_frame_gap::FrameGap>,
     #[cfg(target_os = "ios")]
     disconnect: ios_disconnect::Watch,
     /// 游戏内高级设置浮层(见 settings_ui.rs)。
@@ -396,6 +400,8 @@ impl App {
             last_tick: Instant::now(),
             #[cfg(target_os = "ios")]
             display_clock: Default::default(),
+            #[cfg(all(target_os = "ios", target_abi = "sim"))]
+            frame_gap: None,
             #[cfg(target_os = "ios")]
             disconnect: Default::default(),
             #[cfg(not(target_os = "android"))]
@@ -903,6 +909,17 @@ impl App {
         let _rt = Instant::now();
         self.with_player(|p| p.render());
         self.last_render_us = _rt.elapsed().as_micros();
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        if let Some(gap) = &mut self.frame_gap
+            && let Some(s) = gap.submit(Instant::now(), Duration::from_micros(self.last_render_us as u64))
+        {
+            tracing::info!(
+                "[提交间隔] 总计 {}us 逻辑 {}us 绘制 {}us 主线程任务 {}次/{}us 最长 {}us 宿主更新其余 {}us 未覆盖 {}us",
+                s.interval.as_micros(), s.logic.as_micros(), s.render.as_micros(),
+                s.task_count, s.tasks.as_micros(), s.longest_task.as_micros(),
+                s.host.as_micros(), s.other.as_micros()
+            );
+        }
         #[cfg(target_os = "ios")]
         if interp_enabled() && interp_budget_enabled() {
             self.display_clock.observe_render(self.last_render_us);
@@ -1390,6 +1407,11 @@ impl ApplicationHandler<UserEvent> for App {
             if !ios_scene::begin_resume() {
                 return;
             }
+            #[cfg(all(target_os = "ios", target_abi = "sim"))]
+            {
+                self.frame_gap = (std::env::var("MOLE_SIM_WATCH").as_deref() == Ok("1"))
+                    .then(Default::default);
+            }
             tracing::info!("iOS 场景激活");
             if let Some(window) = &self.window {
                 ios_scene::attach(window).expect("恢复 iOS 窗口失败");
@@ -1488,7 +1510,13 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::TaskPoll(runnable) => {
                 enter_runtime!(self);
+                #[cfg(all(target_os = "ios", target_abi = "sim"))]
+                let task_start = self.frame_gap.as_ref().map(|_| Instant::now());
                 runnable.run();
+                #[cfg(all(target_os = "ios", target_abi = "sim"))]
+                if let (Some(gap), Some(start)) = (&mut self.frame_gap, task_start) {
+                    gap.task(start.elapsed());
+                }
             }
         }
         // 异步任务(如 SWF 加载完成)后引导/维持 redraw 循环。
@@ -1543,6 +1571,10 @@ impl ApplicationHandler<UserEvent> for App {
         {
             if !ios_scene::begin_suspend() {
                 return;
+            }
+            #[cfg(all(target_os = "ios", target_abi = "sim"))]
+            {
+                self.frame_gap = None;
             }
             tracing::info!("iOS 场景暂停");
         }
@@ -1874,6 +1906,8 @@ impl ApplicationHandler<UserEvent> for App {
 
     // 锁帧驱动:推进 tokio 异步 + 按 SWF 帧率 tick + 仅脏时请求重绘 + 睡到下一帧(渲染在 RedrawRequested 做)
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        let host_start = self.frame_gap.as_ref().map(|_| Instant::now());
         #[cfg(target_os = "ios")]
         if !ios_scene::active() {
             el.set_control_flow(ControlFlow::Wait);
@@ -2107,6 +2141,10 @@ impl ApplicationHandler<UserEvent> for App {
         };
 
         el.set_control_flow(ControlFlow::WaitUntil(now + sleep));
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        if let (Some(gap), Some(start)) = (&mut self.frame_gap, host_start) {
+            gap.update(start.elapsed(), Duration::from_micros(tick_us as u64));
+        }
     }
 }
 
