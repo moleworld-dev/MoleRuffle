@@ -42,15 +42,18 @@ const LABELS: [(TextAction, &str); 4] = [
     (TextAction::Done, "收起"),
 ];
 
-// 布局常量(逻辑点)。slot 0 = UIPasteControl(粘贴),slot 1..4 = 四个 label。
+// 布局常量(逻辑点)。只有系统提供粘贴控件时才为它预留首个位置。
 const BTN_W: f64 = 80.0;
 const BTN_H: f64 = 44.0;
 const GAP: f64 = 6.0;
 const TOP: f64 = 12.0;
-const SLOTS: f64 = 5.0;
 
-fn bar_width() -> f64 {
-    SLOTS * BTN_W + (SLOTS - 1.0) * GAP
+fn label_x(index: usize, has_paste: bool) -> f64 {
+    (index + usize::from(has_paste)) as f64 * (BTN_W + GAP)
+}
+
+fn bar_width(has_paste: bool) -> f64 {
+    label_x(LABELS.len(), has_paste) - GAP
 }
 
 // ───────────────────────── UIPasteControl 的粘贴目标 ─────────────────────────
@@ -123,8 +126,8 @@ impl MolePasteTarget {
 pub struct TextBar {
     container: Retained<UIView>,
     _labels: Vec<Retained<UILabel>>,
-    paste_ctl: Retained<UIPasteControl>,
-    _paste_target: Retained<MolePasteTarget>, // 保活:UIPasteControl.target 可能是弱引用
+    // 保活目标对象。iOS 15 无系统粘贴控件，其他四个按钮仍然可用。
+    paste: Option<(Retained<UIPasteControl>, Retained<MolePasteTarget>)>,
     visible: bool,
     /// 复制/剪切/全选 的命中矩形(物理像素):(action, x0, y0, x1, y1)
     rects: Vec<(TextAction, f64, f64, f64, f64)>,
@@ -133,8 +136,7 @@ pub struct TextBar {
 impl TextBar {
     pub fn new(window: &Window) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
-        // 系统粘贴按钮从 iOS 16 起才可用。旧系统保留键盘输入，避免启动时访问缺失的类。
-        objc2::runtime::AnyClass::get("UIPasteControl")?;
+        let has_paste = objc2::runtime::AnyClass::get("UIPasteControl").is_some();
         let handle = window.window_handle().ok()?;
         let RawWindowHandle::UiKit(h) = handle.as_raw() else {
             return None;
@@ -142,12 +144,12 @@ impl TextBar {
         // SAFETY: winit 保证窗口存活期间该指针是有效 UIView。
         let ui_view: &UIView = unsafe { &*(h.ui_view.as_ptr() as *const UIView) };
 
-        // 非交互容器(承载 3 个 label,触摸穿透回 winit view 做坐标拦截)
+        // 非交互容器，触摸穿透回 winit view 做坐标拦截。
         let container = UIView::initWithFrame(
             mtm.alloc(),
             CGRect {
                 origin: CGPoint { x: 0.0, y: TOP },
-                size: CGSize { width: bar_width(), height: BTN_H },
+                size: CGSize { width: bar_width(has_paste), height: BTN_H },
             },
         );
         container.setHidden(true);
@@ -160,8 +162,7 @@ impl TextBar {
         let mut labels = Vec::new();
         for (i, (_, title)) in LABELS.iter().enumerate() {
             let label = unsafe { UILabel::new(mtm) };
-            // slot (i+1):为 UIPasteControl 留出 slot 0
-            let x = (i as f64 + 1.0) * (BTN_W + GAP);
+            let x = label_x(i, has_paste);
             label.setFrame(CGRect {
                 origin: CGPoint { x, y: 0.0 },
                 size: CGSize { width: BTN_W, height: BTN_H },
@@ -178,25 +179,23 @@ impl TextBar {
         }
         unsafe { ui_view.addSubview(&container) };
 
-        // 系统粘贴按钮(slot 0)。可交互、置于容器之上。
-        let target = MolePasteTarget::new(mtm);
-        let cfg = unsafe { UIPasteControlConfiguration::new(mtm) };
-        let paste_ctl = unsafe { UIPasteControl::initWithConfiguration(mtm.alloc(), &cfg) };
-        paste_ctl.setHidden(true);
-        unsafe {
-            paste_ctl.setTarget(Some(ProtocolObject::from_ref(&*target)));
-        }
-        paste_ctl.setFrame(CGRect {
-            origin: CGPoint { x: 0.0, y: TOP },
-            size: CGSize { width: BTN_W, height: BTN_H },
+        // iOS 16 起可交互的系统粘贴按钮，置于容器之上。
+        let paste = has_paste.then(|| {
+            let target = MolePasteTarget::new(mtm);
+            let cfg = unsafe { UIPasteControlConfiguration::new(mtm) };
+            let ctl = unsafe { UIPasteControl::initWithConfiguration(mtm.alloc(), &cfg) };
+            ctl.setHidden(true);
+            unsafe {
+                ctl.setTarget(Some(ProtocolObject::from_ref(&*target)));
+                ui_view.addSubview(&ctl);
+            }
+            (ctl, target)
         });
-        unsafe { ui_view.addSubview(&paste_ctl) };
 
         Some(Self {
             container,
             _labels: labels,
-            paste_ctl,
-            _paste_target: target,
+            paste,
             visible: false,
             rects: Vec::new(),
         })
@@ -204,21 +203,22 @@ impl TextBar {
 
     /// 按屏幕逻辑宽度居中布局,算出 label 命中矩形(物理像素)。
     pub fn layout(&mut self, screen_w_logical: f64, scale: f64) {
-        let bw = bar_width();
+        let bw = bar_width(self.paste.is_some());
         let x0 = ((screen_w_logical - bw) / 2.0).max(8.0);
-        // 容器铺整条;label 在容器内 local 坐标(slot 1..4)
+        // 标签使用容器内坐标，命中和粘贴按钮使用窗口坐标。
         self.container.setFrame(CGRect {
             origin: CGPoint { x: x0, y: TOP },
             size: CGSize { width: bw, height: BTN_H },
         });
-        // 粘贴按钮在 slot 0 的绝对坐标
-        self.paste_ctl.setFrame(CGRect {
-            origin: CGPoint { x: x0, y: TOP },
-            size: CGSize { width: BTN_W, height: BTN_H },
-        });
+        if let Some((ctl, _)) = &self.paste {
+            ctl.setFrame(CGRect {
+                origin: CGPoint { x: x0, y: TOP },
+                size: CGSize { width: BTN_W, height: BTN_H },
+            });
+        }
         self.rects.clear();
         for (i, (action, _)) in LABELS.iter().enumerate() {
-            let lx = x0 + (i as f64 + 1.0) * (BTN_W + GAP); // slot i+1 的绝对 x
+            let lx = x0 + label_x(i, self.paste.is_some());
             self.rects.push((
                 *action,
                 lx * scale,
@@ -233,7 +233,9 @@ impl TextBar {
         if self.visible != visible {
             self.visible = visible;
             self.container.setHidden(!visible);
-            self.paste_ctl.setHidden(!visible);
+            if let Some((ctl, _)) = &self.paste {
+                ctl.setHidden(!visible);
+            }
         }
     }
 

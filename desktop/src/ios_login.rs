@@ -1,6 +1,7 @@
 //! 官服登录时使用 UIKit 的密码自动填充。无剪贴板中转、无自动提交。
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 use winit::window::Window;
 
 unsafe extern "C" {
@@ -34,10 +35,11 @@ pub fn open(window: &Window, account: String, password: bool) -> bool {
 
 pub fn poll(
     window: &Window,
-    focused: bool,
+    keyboard: &AtomicBool,
     finish: impl FnOnce(Option<(&str, &str)>) -> bool,
 ) -> bool {
     let Some(v) = view(window) else { return false };
+    let focused = keyboard.load(Ordering::Relaxed);
     let (mut account, mut password) = (std::ptr::null(), std::ptr::null());
     // SAFETY: 只在主线程的当前自动释放池里读取，先复制再允许脚本回调或销毁表单。
     unsafe {
@@ -56,6 +58,9 @@ pub fn poll(
             _ => {
                 if focused {
                     finish(None);
+                    // 影片可能已隐藏或移除登录框，导致取消回调无法重置焦点。
+                    // 消费本次请求，避免同一轮又打开游戏键盘。再次点输入框会重新请求。
+                    keyboard.store(false, Ordering::Relaxed);
                 }
                 false
             }

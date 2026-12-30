@@ -1875,12 +1875,11 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(target_os = "ios")]
         if let (Some(window), Some(kbd)) = (&self.window, &self.kbd) {
-            let focused = kbd.load(Ordering::Relaxed);
             if self.native_login {
-                self.native_login = ios_login::poll(window, focused, |input| {
+                self.native_login = ios_login::poll(window, kbd, |input| {
                     self.with_player(|p| p.mole_login_finish(input)).unwrap_or(false)
                 });
-            } else if focused && !self.kbd_on
+            } else if kbd.load(Ordering::Relaxed) && !self.kbd_on
                 && mole::server::selected().id == "official"
                 && std::env::var("MOLE_IOS_AUTOFILL").as_deref() != Ok("0")
                 && let Some((user, pass)) = self.with_player(|p| p.mole_login_focus()).flatten()

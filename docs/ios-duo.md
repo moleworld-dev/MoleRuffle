@@ -46,6 +46,19 @@ rustc --edition 2024 --test desktop/src/pad_layout.rs -o /tmp/moleruffle-layout-
 
 在 Apple 芯片 Mac 上，执行 `bash ios/tests/login.sh <已启动的专用模拟器UDID>`。脚本使用独立随机包名、测试钥匙串组和虚构数据，结束时卸载自己的测试应用。需要另外在真机验证密码管理器推荐、面容认证、键盘切换和切后台。
 
+### 键盘收起回归
+
+游戏隐藏登录框后再取消原生表单，游戏可能已找不到原输入框，无法通过重置焦点清掉软键盘请求。取消时现在会清掉这次请求，避免同一轮又弹出普通键盘。重新点击输入框仍可再次输入。密码管理器或面容认证造成的短暂失活不等于取消。
+
+在仓库根目录运行以下命令。测试直接调用登录轮询代码，模拟原生动作与窗口句柄。旧版在表单消失后取消的用例中失败。其余用例检查失焦时丢弃待填入内容、恢复后保留未操作的表单，以及输入校验失败后允许重试。
+
+```sh
+rustc --edition=2024 --test ios/tests/keyboard.rs -o /tmp/mole-keyboard-tests
+/tmp/mole-keyboard-tests
+```
+
+真机复查时，在游戏普通输入框点“收起”，再点同一输入框，确认键盘能重新打开。iOS 15 应显示复制、剪切、全选、收起四个按钮，iOS 16 及以上另有系统粘贴按钮。打开原生表单后，分别检查取消系统密码选择、取消原生表单和进入后台。第一种操作应保留表单，后两种操作应关闭表单且不再弹出普通键盘。
+
 ## 官方资料
 
 [双屏设备布局](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) · [玻璃效果](https://developer.apple.com/documentation/uikit/uiglasseffect) · [密码自动填充](https://developer.apple.com/documentation/security/enabling-password-autofill-on-a-text-input-view) · [关联域名](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
