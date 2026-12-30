@@ -8,6 +8,22 @@
 
 ### 退出小游戏和中文缺字
 
+官服默认采用引擎 `b758e55bd` 的移除重入保护。在 `flags.txt` 里写
+`MOLE_REMOVE_REENTRANT=0` 重启即可回退。此保护避免脚本在接收移除事件时
+对同一对象再次派发移除事件，并让批量移除的监听器看到前一项已经离场。
+对照测试给重入次数设有上限，无需实际触发栈溢出。
+
+在引擎仓根目录使用已配好 JDK 的终端执行以下测试。
+
+```sh
+MOLE_REMOVE_REENTRANT=1 cargo test --locked -j2 -p tests --test tests -- --include-ignored avm2/displayobjectcontainer_remove --test-threads=1
+MOLE_REMOVE_REENTRANT=0 cargo test --locked -j2 -p tests --test tests -- --include-ignored avm2/displayobjectcontainer_remove --test-threads=1
+```
+
+开启时 7 项通过，关闭时 5 项通过、2 项失败。旧路径可见重复的
+`removed #2`、`removedFromStage #2` 和批量移除顺序错误。
+没有 Windows 现场转储，不能据此认定问题 #2 的闪退已解决。
+
 - [问题 #2](https://github.com/moleworld-dev/MoleRuffle/issues/2) 所列首帧异常可用本机官方服缓存的影片离线复现。子时间轴还没有挂到显示树时，`loaderInfo` 为空，首帧访问 `sharedEvents` 时报 `Error #1009`。官方服现在按所属影片回退，存在显示树根时仍优先使用根。没有开启整组应用域和跳帧改动。自制测试使用非根符号，改成根符号会漏报。
 - 另一个用例验证 `Loader.unloadAndStop` 调用子类覆盖的 `unload` 时可能无限递归。测试限制了递归层数，旧版计到 7 次，卸载事件 0 次，残留 1 个子对象。修复后依次为 1、1、0。Windows 主程序还沿用上游的 4,000,000 字节栈预留。原报告没有闪退调用栈，仍需复验。
 - 使用 Ruffle 的实际字形解析器检查地图、拉姆和好友提示用字。纯拉丁设备字体会回退到中文字体。不能据此推断所有文本框的宽度、断行、按钮布局都正确。

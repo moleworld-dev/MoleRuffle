@@ -116,6 +116,10 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         // 删改重排(loader.rs:2101-2104),且只对调用本函数的摩尔庄园路径生效(摩尔勇士 hero.61.com
         // 不调此函数,拿逐字节上游行为,隔离成立)。live 读 env,启动期设置立即生效。
         set_default("MOLE_LOADER_EAGER_CONSTRUCT", "1");
+        // 官服移除监听器可能再次移除同一对象，按 Flash 语义抛出可捕获的 #2094。
+        if server::selected().id == server::OFFICIAL.id {
+            set_default("MOLE_REMOVE_REENTRANT", "1");
+        }
         // 2016 联机版的客户端需要 fork 里与 Flash 对齐的三处 AVM2 修复(见 server.rs);引擎只读一次。
         if server::selected().avm_fixes {
             set_default("MOLE_AVM_FIXES", "1");
@@ -229,6 +233,7 @@ fn load_flags_file(set_default: impl Fn(&str, &str)) {
 const FLAG_KEYS: &[&str] = &[
     "MOLE_CJK_DEVICE_FONTS",
     "MOLE_DETACHED_LOADER_INFO",
+    "MOLE_REMOVE_REENTRANT",
     "MOLE_DEFER_GOTO",
     "MOLE_LOADER_UNLOAD",
     "MOLE_BITMAP_ROWS",
