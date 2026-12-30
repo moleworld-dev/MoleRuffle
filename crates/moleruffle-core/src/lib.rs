@@ -138,6 +138,9 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         // 位图后台预解码(fork 快路径):解好未取的像素暂存在内存里,手机内存紧,预算减半(桌面 64MB)。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         set_default("MOLE_PREDECODE_MB", "32");
+        // 排队只保留位图弱引用，工作线程解码时共享只读压缩数据。
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        set_default("MOLE_SHARED_PREDECODE", "1");
         // 限制离屏读回缓冲，逐帧释放长时间未复用的纹理尺寸。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         set_default("MOLE_COLD_POOL", "1");
@@ -256,6 +259,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_REVISIT_MESH",
     "MOLE_LAYERED_MESH",
     "MOLE_BITMAP_PREDECODE",
+    "MOLE_SHARED_PREDECODE",
     "MOLE_BLEND_BOUNDS",
     "MOLE_BLEND_TILES",
     "MOLE_BLEND_TILE_MEMO",
