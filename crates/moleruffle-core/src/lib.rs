@@ -138,6 +138,9 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         // 位图后台预解码(fork 快路径):解好未取的像素暂存在内存里,手机内存紧,预算减半(桌面 64MB)。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         set_default("MOLE_PREDECODE_MB", "32");
+        // 限制离屏读回缓冲，逐帧释放长时间未复用的纹理尺寸。
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        set_default("MOLE_COLD_POOL", "1");
         // 官服地图弹窗反复定义数百个矢量形状，移动端只在首次绘制时拼接路径。
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if server::selected().id == server::OFFICIAL.id {
@@ -221,6 +224,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_LOADER_UNLOAD",
     "MOLE_BITMAP_ROWS",
     "MOLE_MOBILE_POOL",
+    "MOLE_COLD_POOL",
     "MOLE_MOBILE_GC",
     "MOLE_RIGHT_RAIL",
     "MOLE_SWF_HUD",
