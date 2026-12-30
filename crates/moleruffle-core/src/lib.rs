@@ -29,6 +29,7 @@ use url::Url;
 pub mod cache;
 pub use cache::{CachingNavigator, PENDING_BIG_LOAD_TRIM, cache_dir};
 pub mod mem;
+pub mod session;
 pub mod overlay;
 mod root_retry;
 pub use root_retry::RootMovieRetry;
@@ -238,6 +239,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_LOADER_UNLOAD",
     "MOLE_BITMAP_ROWS",
     "MOLE_MUTE",
+    "MOLE_DISCONNECT_UI",
     "MOLE_MOBILE_POOL",
     "MOLE_ANDROID_FRAME_PACING",
     "MOLE_COLD_POOL",
