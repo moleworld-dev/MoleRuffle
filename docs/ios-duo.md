@@ -15,6 +15,26 @@
 - `fullscreen_keeps_world_scale_for_both_camera_sides` 检查外屏 678 × 466、内屏 951 × 669、两侧安全区和手柄触控区域。临时将宽度减去 78 点会使此测试失败。引擎测试 `full_background_covers_only_authored_rows` 检查边界衔接，`layout_is_scoped_and_blocks_modal_clicks` 检查矩阵恢复和弹窗拦截。
 - 实体设备仍需检查开合、旋转、系统状态区、圆角和手势条。模拟器的脚本点击不能代替这些操作。
 
+### 地图过场和读取实验
+
+- 仅在全屏世界场景生效。切图时暂用最近一张已识别的地形纹理，最多保留一张、最多 240 个过场绘制帧，超过 2097152 像素的不留。无需截图或读回 GPU，角色、弹窗和按钮仍实时绘制。退出对应布局时释放引用。首次进世界尚无旧背景，遇到未知图层也可能无法衔接。
+- 世界地图弹窗从已识别背景的边缘取样，向外逐渐扩大水平方向取色范围，避免混入固定的蓝色或紫色。背景缺失或编号变化时保留兼容路径。用纯色及局部异色图检查接缝与偏色，实际地图还需录屏逐帧验收。
+- iOS 官服对已访问、带公开版本串的地图增加一层内存缓存。每张展开后最多 1 MiB，每个导航器最多 8 张、共 3 MiB。复用时按完整网址查找，版本变化立即读新键。清除缓存、执行内存回收或结束会话均释放热层。原有磁盘缓存继续保存压缩文件。首次缺少文件时仍须下载，服务器的进入、离开和角色同步也仍须实时通信。
+- 在文件应用的 MoleRuffle 目录下编辑 `flags.txt`，每个开关单独一行，重启生效。`MOLE_SCENE_BACKDROP=0` 恢复原过场和地图配色，`MOLE_MAP_HOT=0` 只保留磁盘缓存，`MOLE_GC_TIMING=0` 关闭回收计时。
+- 比较同一路线首访、同进程重访和重启重访。新日志 `[地图读取]` 只列入选地图的编号、来源和微秒数。另记点击到可操作的总时间。约每两秒的 `[perf]` 同时记录系统热状态、GC 调用总用时与峰值。调用次数包括检查是否需要回收，不能当作完成的 GC 轮数。
+
+本轮使用单独编译的优化版缓存模块，在 ARM64 iOS 模拟器中读取四份本机缓存。两组各三轮，每轮 160 次计时读取。磁盘路径中位数 1.444 至 1.473 毫秒，内存路径 0.039 至 0.043 毫秒。两组均未发出网络请求。这里只测导航器向引擎交付展开字节的耗时，未计入进服、服务器应答、脚本构造和首帧绘制。
+
+在本机已有四份对应版本地图时，可用以下命令复核两条读取路径。测试导航器禁止真实网络，两组各预热 4 次后计时 160 次，每次比较展开结果。缺少对应文件时测试会失败。
+
+```sh
+export MOLE_TEST_MAP_CACHE="/path/to/MoleRuffle/http/official"
+for mode in 0 1; do
+    MOLE_MUTE=1 MOLE_MAP_HOT="$mode" cargo +stable test --locked --offline -j 2 \
+        -p moleruffle-core --lib 离线地图热读耗时 -- --ignored --nocapture --test-threads=1
+done
+```
+
 ### 系统状态与触摸
 
 窗口创建、场景恢复和内外屏尺寸切换时，视图控制器请求隐藏系统状态栏和自动隐藏底部手势指示条。系统有权临时显示系统元素。全屏时若 UIKit 仍报告右上角遮挡区，顶部游戏菜单避让，世界和底栏位置不变。底部工具栏内的时钟属于游戏。参见 [Apple 的 iPhone Duo 布局说明](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) 和 [控制器的状态栏偏好](https://developer.apple.com/documentation/uikit/uiviewcontroller/prefersstatusbarhidden)。
