@@ -30,8 +30,10 @@ use winit::dpi::PhysicalPosition;
 // LogicalSize 只在桌面用(iOS 不设 inner_size,见 resumed)
 #[cfg(not(target_os = "ios"))]
 use winit::dpi::LogicalSize;
+#[cfg(target_os = "ios")]
+use winit::event::TouchPhase;
 use winit::event::{
-    ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
+    ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, Touch, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
@@ -55,6 +57,7 @@ mod ios_textbar;
 #[cfg(any(target_os = "ios", test))]
 mod ios_pacing;
 mod keymap;
+mod pointer;
 /// 虚拟手柄自适应布局(纯函数;iOS 用,安卓壳按此移植;桌面仅跑单测)。
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod pad_layout;
@@ -1561,17 +1564,17 @@ impl ApplicationHandler<UserEvent> for App {
                 // 桌面的游戏帧已改在 about_to_wait 里同轮直渲(省一次往返),这里主要兜 OS 重绘。
                 self.redraw_now();
             }
+            WindowEvent::CursorEntered { .. } => {
+                self.with_player(|p| p.set_mouse_in_stage(true));
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse_pos = position;
                 self.with_player(|p| {
-                    p.handle_event(PlayerEvent::MouseMove {
-                        x: position.x * render_scale(),
-                        y: position.y * render_scale(),
-                    })
+                    pointer::move_to(p, position.x * render_scale(), position.y * render_scale())
                 });
             }
             WindowEvent::CursorLeft { .. } => {
-                self.with_player(|p| p.handle_event(PlayerEvent::MouseLeave));
+                self.with_player(pointer::leave);
             }
             // ★ 触摸(iOS/Android):winit 在触屏上发 Touch 而非鼠标事件,
             //   这里把单指触摸翻译成鼠标:按下=移动到该点+按下,移动=拖动,抬起=移动到落点+松开。
@@ -1674,44 +1677,7 @@ impl ApplicationHandler<UserEvent> for App {
                 // 游戏用缩放后的坐标:viewport 已 ×render_scale(),触摸(全屏物理像素)也必须同比缩,
                 // 否则触摸空间(全屏)≠ viewport(缩小)→ 又触摸偏移。工具条命中已在上面用全屏坐标判过。
                 let (x, y) = (x * render_scale(), y * render_scale());
-                self.with_player(|p| match phase {
-                    TouchPhase::Started => {
-                        p.handle_event(PlayerEvent::MouseMove { x, y });
-                        p.handle_event(PlayerEvent::MouseDown {
-                            x,
-                            y,
-                            button: RuffleButton::Left,
-                            index: None,
-                        });
-                    }
-                    TouchPhase::Moved => {
-                        p.handle_event(PlayerEvent::MouseMove { x, y });
-                    }
-                    TouchPhase::Cancelled => {
-                        // 系统手势(控制中心、来电横幅、上滑回桌面)抢走了这次触摸:不能当成正常抬起,
-                        // 否则会在落点补一次点击、误点按钮。把指针移到舞台外再松开,Flash 收到的是
-                        // releaseOutside,这次点击作废;左键也不会一直处于按下状态。
-                        let (ox, oy) = (-10_000.0, -10_000.0);
-                        p.handle_event(PlayerEvent::MouseMove { x: ox, y: oy });
-                        p.handle_event(PlayerEvent::MouseUp {
-                            x: ox,
-                            y: oy,
-                            button: RuffleButton::Left,
-                        });
-                        p.handle_event(PlayerEvent::MouseLeave);
-                    }
-                    TouchPhase::Ended => {
-                        // 先把指针对齐到抬手落点,再松开,保证点击命中正确控件
-                        p.handle_event(PlayerEvent::MouseMove { x, y });
-                        p.handle_event(PlayerEvent::MouseUp {
-                            x,
-                            y,
-                            button: RuffleButton::Left,
-                        });
-                        // 触摸抬起后没有持续光标,清掉 hover 状态(否则按钮一直高亮)
-                        p.handle_event(PlayerEvent::MouseLeave);
-                    }
-                });
+                self.with_player(|p| pointer::touch(p, phase, x, y));
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let btn = match button {
@@ -1737,7 +1703,13 @@ impl ApplicationHandler<UserEvent> for App {
                     },
                     ElementState::Released => PlayerEvent::MouseUp { x, y, button: btn },
                 };
-                self.with_player(|p| p.handle_event(ev));
+                self.with_player(|p| {
+                    // 触屏设备切回鼠标时，同一位置按下前可能没有移动事件。
+                    if state == ElementState::Pressed {
+                        p.set_mouse_in_stage(true);
+                    }
+                    p.handle_event(ev)
+                });
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
