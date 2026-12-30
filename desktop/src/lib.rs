@@ -635,6 +635,7 @@ impl App {
         let ui = mole::MoleUiBackend::with_system_fonts();
         let kbd = ui.keyboard_flag();
         let mut builder = PlayerBuilder::new()
+            .with_log(mole::game_log(ruffle_core::backend::log::NullLogBackend::new()))
             .with_boxed_renderer(renderer)
             .with_navigator(navigator)
             .with_ui(ui);

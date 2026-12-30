@@ -316,16 +316,16 @@ fn is_version_token(query: &str) -> bool {
 /// 官服背包装扮图标有时返回 200 和零字节（如 18110.swf）。仅在当前导航器内
 /// 记下这次失败的时间，按完整网址区分版本。路径和版本串都限长，避免无界保留。
 #[derive(Default)]
-struct EmptyIcons {
+pub(crate) struct EmptyIcons {
     failed_at: IndexMap<String, std::time::Instant>,
 }
 
 impl EmptyIcons {
     const LIMIT: usize = 64;
     // 实测连续开背包时同一资源约隔 71 秒请求一次。重复命中不延长冷却。
-    const TTL: Duration = Duration::from_secs(90);
+    pub(crate) const TTL: Duration = Duration::from_secs(90);
 
-    fn accepts(abs: &Url) -> bool {
+    pub(crate) fn accepts(abs: &Url) -> bool {
         let Some(id) = abs
             .path()
             .strip_prefix("/resource/cloth/icon/")

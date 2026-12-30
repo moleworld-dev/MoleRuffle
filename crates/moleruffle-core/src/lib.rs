@@ -27,6 +27,8 @@ use unic_langid::LanguageIdentifier;
 use url::Url;
 
 pub mod cache;
+mod icon_log;
+pub use icon_log::game_log;
 pub use cache::{CachingNavigator, PENDING_BIG_LOAD_TRIM, cache_dir};
 pub mod mem;
 pub mod session;
