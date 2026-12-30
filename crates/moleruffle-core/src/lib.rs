@@ -160,6 +160,9 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if server::selected().id == server::OFFICIAL.id {
             set_default("MOLE_VECTOR_STATE", "1");
+            // 多重采样下按横带绘制密集小特效，关闭后优先归还连续闲置的大纹理。
+            set_default("MOLE_DENSE_TILES", "1");
+            set_default("MOLE_BIG_POOL_TRIM", "1");
             // 官服带版本串的小地图复用已展开字节，整个导航器最多保留 3 MiB。
             #[cfg(target_os = "ios")]
             set_default("MOLE_MAP_HOT", "1");
@@ -308,6 +311,8 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_SHARED_PREDECODE",
     "MOLE_BLEND_BOUNDS",
     "MOLE_BLEND_TILES",
+    "MOLE_DENSE_TILES",
+    "MOLE_BIG_POOL_TRIM",
     "MOLE_BLEND_TILE_MEMO",
     "MOLE_EMPTY_REUSE",
     "MOLE_DT_CLAMP",
