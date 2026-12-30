@@ -1,3 +1,5 @@
+mod scene;
+
 use ruffle_core::PlayerBuilder;
 use ruffle_core::backend::{
     log::LogBackend,
@@ -22,7 +24,7 @@ impl LogBackend for Events {
 }
 
 fn play(name: &str, frames: usize) -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene");
+    let dir = scene::dir();
     play_from(name, frames, &dir)
 }
 
@@ -31,8 +33,7 @@ fn play_from(name: &str, frames: usize, dir: &Path) -> Vec<String> {
     let navigator = NullNavigatorBackend::with_base_path(dir, &executor).unwrap();
     let path = dir.join(name);
     let root = SwfMovie::from_data(
-        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene").join(name))
-            .unwrap(),
+        &std::fs::read(scene::dir().join(name)).unwrap(),
         url::Url::from_file_path(path).unwrap().to_string(),
         None,
     )

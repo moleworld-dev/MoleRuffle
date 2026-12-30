@@ -1,5 +1,7 @@
 //! 本地 AVM2 加载回归。单独的测试进程独占 LIVE_MOVIES 计数。
 //! MOLE_SCENE_GC=0 可做反向验证，原有强引用会让本测试失败。
+mod scene;
+
 use ruffle_core::PlayerBuilder;
 use ruffle_core::backend::{
     log::LogBackend,
@@ -7,7 +9,6 @@ use ruffle_core::backend::{
 };
 use ruffle_core::limits::ExecutionLimit;
 use ruffle_core::tag_utils::{LIVE_MOVIES, SwfMovie};
-use std::path::Path;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
 #[derive(Clone, Default)]
@@ -25,7 +26,7 @@ impl LogBackend for Events {
 
 #[test]
 fn unload_100_scenes() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene");
+    let dir = scene::dir();
     let mut executor = NullExecutor::new();
     let navigator = NullNavigatorBackend::with_base_path(&dir, &executor).unwrap();
     let root = SwfMovie::from_data(

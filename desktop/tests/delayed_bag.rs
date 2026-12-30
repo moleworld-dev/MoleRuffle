@@ -1,5 +1,7 @@
 //! 用真实加载器重复创建与拆除四个延迟挂载的背包预览。
 //! 此测试不连接服务器，不依赖官服资源。
+mod scene;
+
 use ruffle_core::PlayerBuilder;
 use ruffle_core::backend::{
     log::LogBackend,
@@ -7,7 +9,6 @@ use ruffle_core::backend::{
 };
 use ruffle_core::limits::ExecutionLimit;
 use ruffle_core::tag_utils::{LIVE_MOVIES, SwfMovie};
-use std::path::Path;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
 #[derive(Clone, Default)]
@@ -39,7 +40,7 @@ fn exercise(loaded: bool, rounds: usize, natural: bool) {
     // 进程级影片计数不能与另一播放器同时取样。
     static RUN: Mutex<()> = Mutex::new(());
     let _guard = RUN.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene");
+    let dir = scene::dir();
     // 可选的离线预览只从独立样例目录读取，主仓不包含游戏素材。
     let external = std::env::var_os("MOLE_BAG_PREVIEW_DIR").filter(|_| loaded);
     let mode = if external.is_some() {
