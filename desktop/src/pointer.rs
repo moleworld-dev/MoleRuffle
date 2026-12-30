@@ -49,6 +49,34 @@ pub(super) fn touch(p: &mut Player, phase: TouchPhase, x: f64, y: f64) {
     }
 }
 
+// 游戏只有一个鼠标。手柄和原生工具条先分流，其余手指不能抢走拖动。
+#[cfg(any(test, target_os = "ios"))]
+#[derive(Default)]
+pub(super) struct Contact(Option<u64>);
+
+#[cfg(any(test, target_os = "ios"))]
+impl Contact {
+    pub fn route(&mut self, id: u64, phase: TouchPhase, toolbar: bool) -> Option<TouchPhase> {
+        if phase == TouchPhase::Started {
+            if self.0.is_some() || toolbar {
+                return None;
+            }
+            self.0 = Some(id);
+        } else if self.0 != Some(id) {
+            return None;
+        } else if toolbar {
+            return self.cancel();
+        } else if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.0 = None;
+        }
+        Some(phase)
+    }
+
+    pub fn cancel(&mut self) -> Option<TouchPhase> {
+        self.0.take().map(|_| TouchPhase::Cancelled)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +127,57 @@ mod tests {
                 c.mouse_data.pressed.is_some(),
             )
         })
+    }
+
+    fn send(p: &mut Player, c: &mut Contact, id: u64, phase: TouchPhase, toolbar: bool) {
+        if let Some(event) = c.route(id, phase, toolbar) {
+            touch(p, event, 40., 559.);
+        }
+    }
+
+    #[test]
+    fn toolbar_releases_game_without_leaking_toolbar_input() {
+        with_button(|p| {
+            let mut c = Contact::default();
+            send(p, &mut c, 1, Started, false);
+            assert_eq!(state(p), (true, true));
+            send(p, &mut c, 1, Ended, true);
+            assert_eq!(state(p), (false, false));
+            assert_eq!(c.route(2, Started, true), None);
+            assert_eq!(c.route(2, Moved, false), None);
+            assert_eq!(c.route(2, Ended, false), None);
+        });
+    }
+
+    #[test]
+    fn second_finger_cannot_release_or_steal_a_drag() {
+        with_button(|p| {
+            let mut c = Contact::default();
+            send(p, &mut c, 1, Started, false);
+            send(p, &mut c, 2, Started, false);
+            send(p, &mut c, 2, Ended, false);
+            assert_eq!(state(p), (true, true));
+            assert_eq!(c.route(1, Moved, true), Some(Cancelled));
+            assert_eq!(c.route(1, Ended, false), None);
+        });
+    }
+
+    #[test]
+    fn modal_or_suspend_cancels_exactly_once() {
+        with_button(|p| {
+            let mut c = Contact::default();
+            send(p, &mut c, 1, Started, false);
+            if let Some(event) = c.cancel() {
+                touch(p, event, 40., 559.);
+            }
+            assert_eq!(state(p), (false, false));
+            assert_eq!(c.cancel(), None);
+            assert_eq!(c.route(1, Ended, false), None);
+            send(p, &mut c, 3, Started, false);
+            assert_eq!(state(p), (true, true));
+            send(p, &mut c, 3, Ended, false);
+            assert_eq!(state(p), (false, false));
+        });
     }
 
     #[test]

@@ -107,6 +107,8 @@ struct App {
     window: Option<Arc<Window>>,
     player: Option<Arc<Mutex<Player>>>,
     mouse_pos: PhysicalPosition<f64>,
+    #[cfg(target_os = "ios")]
+    game_touch: pointer::Contact,
     modifiers: Modifiers,
     last_tick: Instant,
     #[cfg(target_os = "ios")]
@@ -388,6 +390,8 @@ impl App {
             window: None,
             player: None,
             mouse_pos: PhysicalPosition::new(0.0, 0.0),
+            #[cfg(target_os = "ios")]
+            game_touch: Default::default(),
             modifiers: Modifiers::default(),
             last_tick: Instant::now(),
             #[cfg(target_os = "ios")]
@@ -1048,9 +1052,18 @@ impl App {
         dt
     }
 
+    #[cfg(target_os = "ios")]
+    fn cancel_game_touch(&mut self) {
+        if let Some(phase) = self.game_touch.cancel() {
+            self.with_player(|p| pointer::touch(p, phase, 0., 0.));
+        }
+    }
+
     /// 补发抬起所有按住的输入(键盘键、iOS 虚拟手柄键),用于失焦和进后台:
     /// 抬起事件此时会被别处收走,不补发就会卡键(人物一直走)。
     fn release_all_inputs(&mut self, reason: &str) {
+        #[cfg(target_os = "ios")]
+        self.cancel_game_touch();
         #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
         let mut keys: Vec<_> = self.keys_held.drain().collect();
         #[cfg(target_os = "ios")]
@@ -1549,6 +1562,8 @@ impl ApplicationHandler<UserEvent> for App {
             if ui.on_window_event(&w, &event) {
                 if was_open && !ui.open {
                     self.settings_ui_dirty = true;
+                } else if !was_open && ui.open {
+                    self.release_all_inputs("打开设置");
                 }
                 return;
             }
@@ -1644,30 +1659,28 @@ impl ApplicationHandler<UserEvent> for App {
                 // iOS:先看是否点中纯触摸文本工具条(粘贴/复制/剪切/全选)。命中则发 TextControl
                 // 并吞掉该次触摸(不当作游戏点击转发);只在按下时触发一次,Moved/Ended 一并吞掉。
                 #[cfg(target_os = "ios")]
-                if let Some(tb) = &self.textbar {
-                    if let Some(action) = tb.hit_test(x, y) {
-                        if phase == TouchPhase::Started {
-                            use ios_textbar::TextAction;
-                            use ruffle_core::events::TextControlCode;
-                            let (code, name) = match action {
-                                TextAction::Done => {
-                                    self.with_player(|p| p.mutate_with_update_context(|ctx| {
-                                        let tracker = ctx.focus_tracker;
-                                        tracker.reset_focus(ctx);
-                                    }));
-                                    if let Some(w) = &self.window { w.set_ime_allowed(false); }
-                                    self.gamepad_touches.insert(id, GamepadTouch::Swallow);
-                                    return;
-                                }
-                                TextAction::Copy => (TextControlCode::Copy, "复制"),
-                                TextAction::Cut => (TextControlCode::Cut, "剪切"),
-                                TextAction::SelectAll => (TextControlCode::SelectAll, "全选"),
-                            };
-                            self.with_player(|p| p.handle_event(PlayerEvent::TextControl { code }));
-                            tracing::info!("文本工具条:{name}");
+                let toolbar = self.textbar.as_ref().and_then(|tb| tb.hit_test(x, y));
+                #[cfg(target_os = "ios")]
+                if phase == TouchPhase::Started && let Some(action) = toolbar {
+                    use ios_textbar::TextAction;
+                    use ruffle_core::events::TextControlCode;
+                    let (code, name) = match action {
+                        TextAction::Done => {
+                            self.with_player(|p| p.mutate_with_update_context(|ctx| {
+                                let tracker = ctx.focus_tracker;
+                                tracker.reset_focus(ctx);
+                            }));
+                            if let Some(w) = &self.window { w.set_ime_allowed(false); }
+                            self.gamepad_touches.insert(id, GamepadTouch::Swallow);
+                            return;
                         }
-                        return;
-                    }
+                        TextAction::Copy => (TextControlCode::Copy, "复制"),
+                        TextAction::Cut => (TextControlCode::Cut, "剪切"),
+                        TextAction::SelectAll => (TextControlCode::SelectAll, "全选"),
+                    };
+                    self.with_player(|p| p.handle_event(PlayerEvent::TextControl { code }));
+                    tracing::info!("文本工具条:{name}");
+                    return;
                 }
                 // iOS:虚拟手柄(方向键/空格/切换钮)。用全屏物理像素命中(与布局同坐标系)。
                 // 按下命中方向/空格 → KeyDown 并记 id→键(按住持续走);抬起 → KeyUp。切换钮 → 显隐面板。
@@ -1685,6 +1698,7 @@ impl ApplicationHandler<UserEvent> for App {
                         match phase {
                             TouchPhase::Started => match hit {
                                 Some(ios_gamepad::GamepadHit::Settings) => {
+                                    self.cancel_game_touch();
                                     self.gamepad_touches.clear();
                                     if let Some(ui) = &mut self.settings_ui {
                                         ui.set_open(true);
@@ -1727,6 +1741,10 @@ impl ApplicationHandler<UserEvent> for App {
                         return;
                     }
                 }
+                #[cfg(target_os = "ios")]
+                let Some(phase) = self.game_touch.route(id, phase, toolbar.is_some()) else {
+                    return;
+                };
                 // 游戏用缩放后的坐标:viewport 已 ×render_scale(),触摸(全屏物理像素)也必须同比缩,
                 // 否则触摸空间(全屏)≠ viewport(缩小)→ 又触摸偏移。工具条命中已在上面用全屏坐标判过。
                 let (x, y) = (x * render_scale(), y * render_scale());
@@ -1864,6 +1882,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.emit_gamepad_changes(&before);
             match action {
                 ios_gamepad::GamepadHit::Settings => {
+                    self.cancel_game_touch();
                     if let Some(ui) = &mut self.settings_ui {
                         ui.set_open(true);
                         self.settings_ui_dirty = true;
