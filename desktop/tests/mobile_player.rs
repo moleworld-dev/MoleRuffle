@@ -70,6 +70,11 @@ fn play_from(name: &str, frames: usize, dir: &Path) -> Vec<String> {
         drop(p);
         executor.run();
     }
+    if name == "PanelFrames.swf" {
+        let mut steady = times[4..25].to_vec();
+        steady.sort_unstable();
+        eprintln!("76 次跳帧中位 {} 微秒，P95 {} 微秒", steady[10], steady[19]);
+    }
     if name == "RowCopy.swf" {
         for (label, values) in [("复制", &times[4..40]), ("混合", &times[44..80])] {
             let mut sample = values.to_vec();
@@ -130,6 +135,11 @@ fn detached_first_frame() {
         play("Detached.swf", 16),
         ["detached=true owner=true", "map restored"]
     );
+}
+
+#[test]
+fn panel_gotos_keep_constructed_and_exit_events() {
+    assert_eq!(play("PanelFrames.swf", 26), ["complete 24 24"]);
 }
 
 #[test]

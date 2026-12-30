@@ -11,7 +11,7 @@ abc = max(root.glob("target/*/build/ruffle_core-*/out/playerglobal_import.abc"),
           key=lambda file: file.stat().st_mtime)
 with tempfile.TemporaryDirectory() as temp:
     for name in ("Cycle", "Scene", "ReturnMap", "PixelChurn", "RowCopy", "Detached", "DetachedChild", "DefendProbe", "NestedGoto",
-                 "Map_10015", "BagViewPanel", "ReplaceViews", "DelayedBag", "Task", "PeopleManageView", "ImageLifetime", "PopupCache"):
+                 "Map_10015", "BagViewPanel", "ReplaceViews", "DelayedBag", "Task", "PeopleManageView", "ImageLifetime", "PopupCache", "PanelFrames"):
         source = Path(temp, name + ".as")
         source.write_bytes((here / source.name).read_bytes())
         symbol_name = {
@@ -30,7 +30,15 @@ with tempfile.TemporaryDirectory() as temp:
             symbol = struct.pack("<HHH", (76 << 6) | 18, 1, 24) + b"DetachedChild\0"
             swf = swf.replace(tag, sprite + symbol)
         # 场景带两个时间轴帧。若类丢失了符号绑定，空白影片剪辑只有一帧。
-        if name == "NestedGoto":
+        if name == "PanelFrames":
+            # 真实的单帧子时间轴才有可执行的帧脚本，动态空 MovieClip 没有。
+            tag = struct.pack("<HHH", (76 << 6) | 16, 1, 0) + b"PanelFrames\0"
+            assert swf.count(tag) == 1
+            sprite = struct.pack("<HHHHH", (39 << 6) | 8, 24, 1, 1 << 6, 0)
+            symbols = struct.pack("<HHH", (76 << 6) | 30, 2, 0) + b"PanelFrames\0"
+            symbols += struct.pack("<H", 24) + b"PanelCursor\0"
+            swf = swf.replace(tag, sprite + symbols)
+        if name in ("NestedGoto", "PanelFrames"):
             swf[3] = 10  # SWF 10 起，子时间轴跳转会重入舞台的帧脚本遍历。
         if name in ("Scene", "NestedGoto"):
             assert swf[:3] == b"FWS" and swf[-2:] == b"\x40\x00"

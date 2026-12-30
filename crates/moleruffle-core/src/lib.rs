@@ -162,6 +162,8 @@ pub fn init_process_env_with(set_default: impl Fn(&str, &str)) {
             set_default("MOLE_VECTOR_STATE", "1");
             // 保持嵌套跳帧次序，省掉已构造叶节点的重复构造检查。
             set_default("MOLE_FAST_CONSTRUCT", "1");
+            // 只跳过没有子级、待执行脚本或排队跳转的叶节点。
+            set_default("MOLE_FAST_SCRIPTS", "1");
             // 仅在启用移动端提前回收的播放器中生效。高压时增加每次回收步数。
             set_default("MOLE_GC_SLICE", "1");
         }
@@ -285,6 +287,7 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_LAZY_SHAPE",
     "MOLE_VECTOR_STATE",
     "MOLE_FAST_CONSTRUCT",
+    "MOLE_FAST_SCRIPTS",
     "MOLE_REVISIT_MESH",
     "MOLE_LAYERED_MESH",
     "MOLE_BITMAP_PREDECODE",
