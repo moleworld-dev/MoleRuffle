@@ -25,11 +25,20 @@ impl LogBackend for Events {
 
 #[test]
 fn delayed_attachment_releases_old_bags_but_keeps_reparented_sprites() {
-    exercise(true, 100);
-    exercise(false, 20);
+    exercise(true, 100, false);
+    exercise(false, 20, false);
 }
 
-fn exercise(loaded: bool, rounds: usize) {
+#[test]
+#[ignore = "长程压力回归，中途不强制 GC"]
+fn natural_collection_catches_up_with_preview_churn() {
+    exercise(true, 1000, true);
+}
+
+fn exercise(loaded: bool, rounds: usize, natural: bool) {
+    // 进程级影片计数不能与另一播放器同时取样。
+    static RUN: Mutex<()> = Mutex::new(());
+    let _guard = RUN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene");
     // 可选的离线预览只从独立样例目录读取，主仓不包含游戏素材。
     let external = std::env::var_os("MOLE_BAG_PREVIEW_DIR").filter(|_| loaded);
@@ -63,23 +72,34 @@ fn exercise(loaded: bool, rounds: usize) {
         .with_mole_panel_lifetime(std::env::var("MOLE_PANEL_LIFETIME").as_deref() != Ok("0"))
         .with_detached_loader_info(true)
         .with_loader_unload_events(true)
+        .with_mobile_gc_pacing(natural)
+        .with_frame_rate(natural.then_some(24.0))
         .with_autoplay(true)
         .with_navigator(navigator)
         .with_log(events.clone())
         .build();
     let mut samples = vec![];
+    let mut ticks = Vec::new();
     for _ in 0..rounds * 30 {
         {
             let mut p = player.lock().unwrap();
             if p.preload(&mut ExecutionLimit::none()) {
-                p.run_frame();
+                if natural {
+                    let start = std::time::Instant::now();
+                    p.tick(ruffle_core::FloatDuration::from_millis(1000.0 / 24.0));
+                    ticks.push(start.elapsed().as_micros());
+                } else {
+                    p.run_frame();
+                }
             }
         }
         executor.run();
         for message in events.0.lock().unwrap().drain(..) {
             let mut p = player.lock().unwrap();
-            p.force_gc();
-            p.force_gc();
+            if !natural {
+                p.force_gc();
+                p.force_gc();
+            }
             let libs = p.library_movie_count();
             let movies = LIVE_MOVIES[0].load(Ordering::Relaxed);
             if samples.len() < 2 || samples.len() == 9 || samples.len() + 1 == rounds {
@@ -95,6 +115,30 @@ fn exercise(loaded: bool, rounds: usize) {
         }
     }
     assert_eq!(samples.len(), rounds);
+    if natural {
+        let mut p = player.lock().unwrap();
+        let peak = samples.iter().map(|s| s.1).max().unwrap();
+        let bytes = samples.iter().map(|s| s.3).max().unwrap();
+        ticks.sort_unstable();
+        p.force_gc();
+        p.force_gc();
+        let final_count = p.library_movie_count();
+        eprintln!(
+            "峰值 {peak} 库、{bytes} 字节，结尾回收后 {final_count} 库、{} 字节，{} 次更新 P99 {} 微秒",
+            p.gc_stats().1,
+            ticks.len(),
+            ticks[ticks.len() * 99 / 100]
+        );
+        assert_eq!(final_count, 7);
+        // 无回收时每轮新增五个库。前后两段都必须观察到自然回收。
+        for section in samples.chunks_exact(rounds / 2) {
+            assert!(section.windows(2).any(|s| s[1].1 < s[0].1));
+        }
+        for (i, sample) in samples.iter().enumerate() {
+            assert_eq!(sample.0, format!("{} 6 true", i + 1));
+        }
+        return;
+    }
     for (i, (msg, libs, movies, heap)) in samples.iter().enumerate() {
         assert_eq!(msg, &format!("{} 6 true", i + 1));
         // 根、地图、当前背包和四个独立子域，不能多留旧预览。
