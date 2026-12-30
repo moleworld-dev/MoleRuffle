@@ -284,6 +284,12 @@ fn interp_enabled() -> bool {
     })
 }
 
+#[cfg(target_os = "ios")]
+fn interp_budget_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MOLE_INTERP_BUDGET").as_deref() != Ok("0"))
+}
+
 /// 自适应内存守卫阈值(iOS)。研究结论:~5GB 足迹里 ~3-4GB 是 Ruffle 不压缩的解码位图(动不了),
 /// ~1GB 是纹理池(只进不出累积,**唯一可回收的大头**)。故守卫=按"距 jetsam 墙余量"主动清纹理池:
 /// 余量本身已反映各设备墙高(iPhone 6143 / iPad 8191 / 老机型更低),同一套绝对阈值即自适应。
@@ -877,6 +883,10 @@ impl App {
         let _rt = Instant::now();
         self.with_player(|p| p.render());
         self.last_render_us = _rt.elapsed().as_micros();
+        #[cfg(target_os = "ios")]
+        if interp_enabled() && interp_budget_enabled() {
+            self.display_clock.observe_render(self.last_render_us);
+        }
         self.perf_render_sum_us += self.last_render_us;
         self.perf_render_n += 1;
         self.perf_render_max_us = self.perf_render_max_us.max(self.last_render_us);
