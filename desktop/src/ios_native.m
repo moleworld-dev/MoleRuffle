@@ -1,6 +1,9 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "ios_credentials.h"
+#if TARGET_OS_SIMULATOR
+#import "ios_stall.h"
+#endif
 
 // 玻璃只覆盖操作区，不复制游戏表面。触摸仍由原有命中逻辑统一处理。
 static char railKey, surroundKey;

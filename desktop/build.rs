@@ -25,6 +25,7 @@ fn main() {
             );
         }
         println!("cargo:rerun-if-changed=src/ios_native.m");
+        println!("cargo:rerun-if-changed=src/ios_stall.h");
         println!("cargo:rerun-if-changed=src/ios_credentials.h");
         println!("cargo:rustc-link-lib=framework=Security");
         cc::Build::new()

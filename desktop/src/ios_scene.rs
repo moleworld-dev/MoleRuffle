@@ -34,8 +34,16 @@ fn notify() {
     });
 }
 
+#[cfg(target_abi = "sim")]
+unsafe extern "C" {
+    fn mole_sim_watch(foreground: bool);
+}
+
 fn deactivate(scene: &UIScene) {
     if STATE.with_borrow_mut(|state| state.deactivate(scene)) {
+        #[cfg(target_abi = "sim")]
+        // SAFETY: UIKit 主线程传入前后台状态，监视器不保留任何界面指针。
+        unsafe { mole_sim_watch(false) };
         notify();
     }
 }
@@ -55,6 +63,9 @@ declare_class!(
             if scene.isKindOfClass(UIWindowScene::class())
                 && STATE.with_borrow_mut(|state| state.activate(scene.retain()))
             {
+                #[cfg(target_abi = "sim")]
+                // SAFETY: 只有新的前台窗口场景才开始一轮监视。
+                unsafe { mole_sim_watch(true) };
                 notify();
             }
         }
