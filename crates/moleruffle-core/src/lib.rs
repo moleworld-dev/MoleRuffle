@@ -242,6 +242,8 @@ const FLAG_KEYS: &[&str] = &[
     "MOLE_COLD_POOL",
     "MOLE_MOBILE_GC",
     "MOLE_GC_SLICE",
+    "MOLE_GC_TIME_SLICE",
+    "MOLE_DELAY_RESOLVE",
     "MOLE_STREAM_SLICE",
     "MOLE_RIGHT_RAIL",
     "MOLE_SWF_HUD",
