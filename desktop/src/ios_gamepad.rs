@@ -185,20 +185,19 @@ impl GamePad {
         let layers = self.phone
             && std::env::var("MOLE_SWF_HUD").as_deref() != Ok("0")
             && moleruffle_core::server::selected().id == moleruffle_core::server::OFFICIAL.id;
+        let status = self.panel.superview().and_then(|parent| {
+            let r = unsafe { mole_status_region(&*parent) };
+            (r.size.width > 0.0)
+                .then(|| pad_layout::Rect::new(r.origin.x, r.origin.y, r.size.width, r.size.height))
+        });
         let full = (layers && std::env::var("MOLE_FULLSCREEN").as_deref() != Ok("0"))
-            .then(|| pad_layout::fullscreen_view(screen_w, screen_h, safe))
+            .then(|| pad_layout::fullscreen_view(screen_w, screen_h, safe, status))
             .flatten();
         let rail = (self.phone
             && full.is_none()
             && !force_overlay
             && std::env::var("MOLE_RIGHT_RAIL").as_deref() != Ok("0"))
         .then(|| {
-            let status = self.panel.superview().and_then(|parent| {
-                let r = unsafe { mole_status_region(&*parent) };
-                (r.size.width > 0.0).then(|| {
-                    pad_layout::Rect::new(r.origin.x, r.origin.y, r.size.width, r.size.height)
-                })
-            });
             let radius = self
                 .panel
                 .superview()

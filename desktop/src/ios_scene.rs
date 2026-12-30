@@ -82,6 +82,14 @@ pub fn active() -> bool {
     ACTIVE.with_borrow(Option::is_some)
 }
 
+// UIStatusBarHidden 只决定启动状态。场景重新挂载或内外屏切换后，
+// 让当前窗口的控制器重新向 UIKit 声明全屏偏好。
+pub fn refresh_system_bars(window: &Window) {
+    use winit::platform::ios::WindowExtIOS;
+    window.set_prefers_status_bar_hidden(true);
+    window.set_prefers_home_indicator_hidden(true);
+}
+
 pub fn attach(window: &Window) -> Option<()> {
     let scene = ACTIVE.with_borrow(Clone::clone)?;
     let handle = window.window_handle().ok()?;
@@ -96,6 +104,7 @@ pub fn attach(window: &Window) -> Option<()> {
         native.setFrame(scene.coordinateSpace().bounds());
     }
     native.makeKeyAndVisible();
+    refresh_system_bars(window);
     tracing::info!("iOS 窗口已挂到场景 {:?}", native.bounds());
     Some(())
 }

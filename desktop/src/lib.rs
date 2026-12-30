@@ -857,6 +857,8 @@ impl App {
             let (width, height) = render_dims(w);
             let scale = w.scale_factor();
             if (width, height) != self.viewport && width > 0 && height > 0 {
+                #[cfg(target_os = "ios")]
+                ios_scene::refresh_system_bars(w);
                 self.viewport = (width, height);
                 size_changed = true;
                 let inner = w.inner_size();
@@ -934,6 +936,9 @@ impl App {
             self.with_player(|p| {
                 p.set_stage_content_rect(rect);
                 p.set_mole_hud(hud);
+                p.set_mole_world_edges(
+                    hud.is_some() && std::env::var("MOLE_WORLD_EDGES").as_deref() != Ok("0"),
+                );
             });
             tracing::info!(
                 "叠层重排:{sw:.0}x{sh:.0}pt 安全区 左{:.0}右{:.0}下{:.0} → 手柄{mode:?} 取景{rect:?}",
@@ -1340,6 +1345,7 @@ impl ApplicationHandler<UserEvent> for App {
             use winit::platform::ios::{ValidOrientations, WindowAttributesExtIOS};
             attrs
                 .with_valid_orientations(ValidOrientations::Landscape)
+                .with_prefers_status_bar_hidden(true)
                 .with_prefers_home_indicator_hidden(true)
         };
         let window = Arc::new(el.create_window(attrs).expect("创建窗口失败"));
@@ -1525,6 +1531,8 @@ impl ApplicationHandler<UserEvent> for App {
                     if (width, height) == self.viewport {
                         return;
                     }
+                    #[cfg(target_os = "ios")]
+                    ios_scene::refresh_system_bars(w);
                     let scale = w.scale_factor();
                     let inner = w.inner_size();
                     self.viewport = (width, height);

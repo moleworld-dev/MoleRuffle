@@ -779,7 +779,12 @@ fn ordinary_wide_phones_keep_existing_layout() {
 }
 
 /// 展开时把 960×560 的可玩区按屏幕宽度等比排版，剩下的高度交给场景背景和菜单。
-pub fn fullscreen_view(w: f64, h: f64, safe: Insets) -> Option<(Rect, [f64; 4])> {
+pub fn fullscreen_view(
+    w: f64,
+    h: f64,
+    safe: Insets,
+    status: Option<Rect>,
+) -> Option<(Rect, [f64; 4])> {
     let scale = w / 960.;
     let extra = h / scale - 560.;
     if w <= h || !(56.0..=320.0).contains(&extra) {
@@ -789,11 +794,30 @@ pub fn fullscreen_view(w: f64, h: f64, safe: Insets) -> Option<(Rect, [f64; 4])>
     let bottom = extra - top;
     // 底部工具栏本身留有边距。只让原生手柄避开手势区，游戏底图和工具栏贴边。
     let gesture = 0.;
-    let camera = ((safe.left - safe.right) / scale).clamp(-180., 180.);
+    // 系统可能在右上角保留遮挡区。只移动上方菜单，世界和底部工具栏不变。
+    let right = status.map_or(safe.right, |r| safe.right.max(w - r.x + 4.));
+    let camera = ((safe.left - right) / scale).clamp(-180., 180.);
     Some((
         Rect::new(0., top * scale, w, 560. * scale),
         [top, bottom, gesture, camera],
     ))
+}
+
+#[test]
+fn fullscreen_reserves_only_obstructed_menu_space() {
+    let safe = Insets {
+        left: 0.,
+        right: 0.,
+        top: 0.,
+        bottom: 34.,
+    };
+    let status = Rect::new(875., 0., 76., 160.);
+    let (game, clear) = fullscreen_view(951., 669., safe, None).unwrap();
+    let (same, covered) = fullscreen_view(951., 669., safe, Some(status)).unwrap();
+    assert_eq!(game, same);
+    assert_eq!(&clear[..3], &covered[..3]);
+    assert_eq!(clear[3], 0.);
+    assert!(951. + covered[3] * 951. / 960. <= status.x - 4.);
 }
 
 #[test]
@@ -809,7 +833,7 @@ fn fullscreen_keeps_world_scale_for_both_camera_sides() {
             top: 0.,
             bottom: 34.,
         };
-        let (r, [top, bottom, gesture, camera]) = fullscreen_view(w, h, safe).unwrap();
+        let (r, [top, bottom, gesture, camera]) = fullscreen_view(w, h, safe, None).unwrap();
         assert_eq!((r.x, r.right()), (0., w));
         let top_bar = top_controls(w, h, safe, r);
         assert_eq!(top_bar.pad.game, r);
@@ -833,7 +857,7 @@ fn fullscreen_keeps_world_scale_for_both_camera_sides() {
         assert_eq!(gesture, 0.);
         assert!((r.y + (560. + bottom - gesture) * w / 960. - h).abs() < 1e-6);
         assert!((camera * w / 960. - (left - right)).abs() < 1e-6);
-        assert!(fullscreen_view(h, w, safe).is_none());
+        assert!(fullscreen_view(h, w, safe, None).is_none());
     }
 }
 
